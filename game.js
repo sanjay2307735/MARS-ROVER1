@@ -19,7 +19,11 @@
     {
       index: 0,
       tag: 'SECTOR 1',
+      code: 'SEC-01',
       name: 'JEZERO CRATER',
+      coords: '18.38° N • 77.58° E',
+      sampleGoal: 12,
+      relicGoal: 1,
       desc: 'Ancient lakebed cleared. Steep canyon walls detected ahead in Valles Marineris.',
       skyTop: '#191326',
       skyMid: '#7d3a2c',
@@ -43,7 +47,11 @@
     {
       index: 1,
       tag: 'SECTOR 2',
+      code: 'SEC-02',
       name: 'VALLES MARINERIS',
+      coords: '13.90° S • 59.20° W',
+      sampleGoal: 20,
+      relicGoal: 2,
       desc: 'Canyon crossing confirmed. Prepare for dusk storms and volcanic vents on Olympus Mons.',
       skyTop: '#1a0c1b',
       skyMid: '#682124',
@@ -67,7 +75,11 @@
     {
       index: 2,
       tag: 'SECTOR 3',
+      code: 'SEC-03',
       name: 'OLYMPUS MONS RIDGE',
+      coords: '18.65° N • 226.20° E',
+      sampleGoal: 30,
+      relicGoal: 2,
       desc: 'High-altitude summit uplink transmitted! All mission objectives achieved.',
       skyTop: '#0d0c24',
       skyMid: '#3c2142',
@@ -477,7 +489,38 @@
         bestScore: document.getElementById('start-best-score'),
         bestDist: document.getElementById('start-best-dist'),
         bestRelics: document.getElementById('start-best-relics'),
+        missionPanel: document.getElementById('mission-panel'),
+        btnMissionToggle: document.getElementById('btn-mission-toggle'),
+        btnMissionClose: document.getElementById('btn-mission-close'),
+        edgeGlow: document.getElementById('status-edge-glow'),
+        mpSectorCode: document.getElementById('mp-sector-code'),
+        mpEnvBadge: document.getElementById('mp-env-badge'),
+        mpSectorTitle: document.getElementById('mp-sector-title'),
+        mpCoords: document.getElementById('mp-coords'),
+        mpObjCount: document.getElementById('mp-obj-count'),
+        objTraverse: document.getElementById('obj-traverse'),
+        objTraverseVal: document.getElementById('obj-traverse-val'),
+        objTraverseFill: document.getElementById('obj-traverse-fill'),
+        objSamples: document.getElementById('obj-samples'),
+        objSamplesVal: document.getElementById('obj-samples-val'),
+        objSamplesFill: document.getElementById('obj-samples-fill'),
+        objRelics: document.getElementById('obj-relics'),
+        objRelicsVal: document.getElementById('obj-relics-val'),
+        objRelicsFill: document.getElementById('obj-relics-fill'),
+        telePitch: document.getElementById('tele-pitch'),
+        teleAlt: document.getElementById('tele-alt'),
+        teleWind: document.getElementById('tele-wind'),
+        teleScan: document.getElementById('tele-scan'),
+        radarBlip: document.getElementById('radar-blip'),
+        commsLog: document.getElementById('comms-log'),
+        goStatusChip: document.getElementById('go-status-chip'),
       };
+
+      this.missionPanelOpen = window.innerWidth >= 1080;
+      this.missionElapsed = 0;
+      this.sectorSamplesStart = 0;
+      this.sectorRelicsStart = 0;
+      this.objLogged = { traverse: false, samples: false, relics: false };
 
       // Game State
       this.mode = 'campaign'; // 'campaign' | 'endless'
@@ -625,6 +668,10 @@
         if (code === 'KeyM') {
           this.toggleMute();
         }
+        if (code === 'Tab' && (this.state === 'playing' || this.state === 'paused')) {
+          e.preventDefault();
+          this.toggleMissionPanel();
+        }
         if (code === 'Enter' && this.state === 'title') {
           this.startNewRun();
         }
@@ -704,6 +751,17 @@
       this.ui.scanBtnHud.addEventListener('click', () => {
         this.sound.unlock();
         if (this.state === 'playing') this.triggerScan();
+      });
+
+      this.ui.btnMissionToggle.addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.toggleMissionPanel();
+      });
+
+      this.ui.btnMissionClose.addEventListener('click', () => {
+        this.sound.playClick();
+        this.toggleMissionPanel(false);
       });
 
       // Touch buttons
@@ -797,6 +855,33 @@
       this.ui.alertBanner.className = `alert-banner ${kind}`;
     }
 
+    toggleMissionPanel(forceState) {
+      this.missionPanelOpen = typeof forceState === 'boolean' ? forceState : !this.missionPanelOpen;
+      this.ui.missionPanel.classList.toggle('hidden', !this.missionPanelOpen);
+      this.ui.btnMissionToggle.classList.toggle('active', this.missionPanelOpen);
+      this.ui.btnMissionToggle.setAttribute('aria-expanded', String(this.missionPanelOpen));
+    }
+
+    logComm(message, kind = 'info') {
+      if (!this.ui.commsLog) return;
+      const totalSec = Math.floor(this.missionElapsed);
+      const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+      const ss = String(totalSec % 60).padStart(2, '0');
+      const li = document.createElement('li');
+      li.className = `log-entry ${kind}`;
+      const timeSpan = document.createElement('span');
+      timeSpan.className = 'log-time';
+      timeSpan.textContent = `${mm}:${ss}`;
+      const msgSpan = document.createElement('span');
+      msgSpan.textContent = message;
+      li.appendChild(timeSpan);
+      li.appendChild(msgSpan);
+      this.ui.commsLog.prepend(li);
+      while (this.ui.commsLog.children.length > 5) {
+        this.ui.commsLog.removeChild(this.ui.commsLog.lastChild);
+      }
+    }
+
     resetWorld(newSeed = true) {
       if (newSeed) {
         this.terrain = new MarsTerrain(Math.floor(Math.random() * 900) + 1);
@@ -828,7 +913,16 @@
       this.shake = 0;
       this.hitFlash = 0;
       this.bannerTimer = 0;
+      this.missionElapsed = 0;
+      this.sectorSamplesStart = 0;
+      this.sectorRelicsStart = 0;
+      this.objLogged = { traverse: false, samples: false, relics: false };
+      if (this.ui.commsLog) {
+        this.ui.commsLog.innerHTML = '';
+        this.logComm('Standing by for surface deploy.', 'info');
+      }
       this.ui.alertBanner.classList.add('hidden');
+      this.ui.edgeGlow.className = 'status-edge-glow';
 
       this.rover = this.createRover(120);
       this.ensureWorldGenerated(this.rover.x + 2800);
@@ -845,6 +939,7 @@
       this.ui.screenSector.classList.add('hidden');
       this.ui.screenGameover.classList.add('hidden');
       this.ui.hud.classList.remove('hidden');
+      this.toggleMissionPanel(window.innerWidth >= 1080);
       if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
         this.ui.touchControls.classList.add('active-touch');
         this.ui.touchControls.classList.remove('hidden');
@@ -853,6 +948,7 @@
       this.keys.right = false;
       this.keys.boost = false;
       this.showBanner('JEZERO CRATER — DEPLOYMENT COMPLETE', 'info', 2.6);
+      this.logComm('ARES-7 deployed in Jezero Crater.', 'ok');
       this.lastFrame = performance.now();
     }
 
@@ -860,6 +956,7 @@
       this.state = 'title';
       this.resetWorld(true);
       this.ui.hud.classList.add('hidden');
+      this.ui.missionPanel.classList.add('hidden');
       this.ui.touchControls.classList.add('hidden');
       this.ui.screenPause.classList.add('hidden');
       this.ui.screenSector.classList.add('hidden');
@@ -886,12 +983,16 @@
       this.stormActive = false;
       this.stormStrength = 0;
       this.stormTimer = 14;
+      this.sectorSamplesStart = this.dataCount;
+      this.sectorRelicsStart = this.relicCount;
+      this.objLogged = { traverse: false, samples: false, relics: false };
       this.ensureWorldGenerated(startX + 3200);
       this.rebuildRelayMarkers();
 
       this.state = 'playing';
       this.ui.screenSector.classList.add('hidden');
       this.showBanner(`${cfg.tag} — ${cfg.name}`, 'info', 3.0);
+      this.logComm(`Entering ${cfg.name}.`, 'info');
       this.lastFrame = performance.now();
     }
 
@@ -1105,6 +1206,9 @@
       }
       if (found > 0) {
         this.showBanner(`SCANNER: ${found} ANCIENT RELIC${found > 1 ? 'S' : ''} REVEALED`, 'info', 2.0);
+        this.logComm(`Scanner revealed ${found} buried relic${found > 1 ? 's' : ''}!`, 'ok');
+      } else {
+        this.logComm('Scanner pulse emitted — area clear.', 'info');
       }
     }
 
@@ -1191,6 +1295,8 @@
 
       document.getElementById('go-eyebrow').textContent = 'SIGNAL LOST';
       document.getElementById('go-eyebrow').className = 'eyebrow danger-text';
+      if (this.ui.goStatusChip) this.ui.goStatusChip.innerHTML = '<i class="live-dot err"></i> OFFLINE';
+      this.logComm('Critical failure — telemetry lost.', 'danger');
       document.getElementById('go-title').textContent = 'MISSION ENDED';
       document.getElementById('go-reason').textContent = reason;
       document.getElementById('go-score').textContent = Math.floor(this.score).toLocaleString();
@@ -1224,6 +1330,8 @@
 
       document.getElementById('go-eyebrow').textContent = 'EXPEDITION ACCOMPLISHED';
       document.getElementById('go-eyebrow').className = 'eyebrow success-text';
+      if (this.ui.goStatusChip) this.ui.goStatusChip.innerHTML = '<i class="live-dot ok"></i> COMPLETE';
+      this.logComm('All sectors conquered! Uplink sent.', 'ok');
       document.getElementById('go-title').textContent = 'VICTORY!';
       document.getElementById('go-reason').textContent = `All 3 Martian sectors conquered! Mission completion bonus +${bonus} pts.`;
       document.getElementById('go-score').textContent = Math.floor(this.score).toLocaleString();
@@ -1293,6 +1401,7 @@
 
     updatePlaying(dt) {
       this.time += dt;
+      this.missionElapsed += dt;
       const r = this.rover;
       const cfg = this.terrain.getSectorConfigForX(r.x);
 
@@ -1321,6 +1430,7 @@
           this.stormActive = true;
           this.stormDuration = randRange(7.5, 11.5);
           this.showBanner('DUST STORM INCOMING — BRACE FOR WIND', 'warn', 3.0);
+          this.logComm('Dust storm alert — high headwind.', 'warn');
         } else {
           this.stormTimer = randRange(12, 18);
         }
@@ -1329,6 +1439,7 @@
         if (this.stormDuration <= 0) {
           this.stormActive = false;
           this.stormTimer = randRange(15, 23);
+          this.logComm('Dust storm subsiding. Skies clearing.', 'info');
         }
       }
       this.stormStrength = lerp(this.stormStrength, this.stormActive ? 1 : 0, dt * 0.85);
@@ -1657,6 +1768,7 @@
             this.sound.playRelic();
             this.spawnBurst(c.x, c.y, '#7ef9ff', 22, 230);
             this.addFloatingText(c.x, c.y - 24, `RELIC! +${pts}`, '#a8fbff', 18);
+            this.logComm('Ancient Martian relic recovered!', 'ok');
           }
         }
       }
@@ -1786,6 +1898,7 @@
             this.spawnBurst(rel.x, rel.y - 75, '#5ce6a0', 18, 190);
             this.addFloatingText(rel.x, rel.y - 95, 'RELAY UPLINK! +200', '#7affc2', 16);
             this.showBanner(`COMM RELAY ${rel.meter}m — SYSTEMS RECHARGED`, 'info', 2.2);
+            this.logComm(`Relay ${rel.meter}m linked (+Hull/Bat).`, 'ok');
 
             const marker = this.ui.relayMarkers.querySelector(`[data-meter="${rel.meter}"]`);
             if (marker) marker.classList.add('reached');
@@ -1885,6 +1998,99 @@
       } else {
         this.ui.scanBtnHud.classList.remove('cooling');
         this.ui.scanCd.textContent = '';
+      }
+
+      // Viewport edge glow state
+      if (this.ui.edgeGlow) {
+        if (hullPct <= 28 || r.flipTimer > 0.25) {
+          this.ui.edgeGlow.className = 'status-edge-glow danger';
+        } else if (this.stormStrength > 0.25) {
+          this.ui.edgeGlow.className = 'status-edge-glow storm';
+        } else {
+          this.ui.edgeGlow.className = 'status-edge-glow';
+        }
+      }
+
+      // Mission Control Panel live telemetry & objectives
+      if (this.missionPanelOpen && this.ui.mpSectorCode) {
+        this.ui.mpSectorCode.textContent = this.mode === 'endless' ? `ZONE-0${this.currentSector + 1}` : cfg.code;
+        this.ui.mpSectorTitle.textContent = cfg.name;
+        this.ui.mpCoords.textContent = cfg.coords;
+
+        if (this.stormActive || this.stormStrength > 0.28) {
+          this.ui.mpEnvBadge.textContent = 'STORM';
+          this.ui.mpEnvBadge.className = 'env-badge storm';
+        } else if (r.inSunlight) {
+          this.ui.mpEnvBadge.textContent = 'SOLAR+';
+          this.ui.mpEnvBadge.className = 'env-badge solar';
+        } else {
+          this.ui.mpEnvBadge.textContent = 'CLEAR';
+          this.ui.mpEnvBadge.className = 'env-badge clear';
+        }
+
+        // Objectives
+        const secDist = clamp(distM - sectorStartM, 0, SECTOR_LENGTH_M);
+        const secSamples = Math.max(0, this.dataCount - this.sectorSamplesStart);
+        const secRelics = Math.max(0, this.relicCount - this.sectorRelicsStart);
+        const sampleGoal = cfg.sampleGoal || 15;
+        const relicGoal = cfg.relicGoal || 1;
+
+        const d1 = secDist >= SECTOR_LENGTH_M;
+        const d2 = secSamples >= sampleGoal;
+        const d3 = secRelics >= relicGoal;
+        const doneCount = (d1 ? 1 : 0) + (d2 ? 1 : 0) + (d3 ? 1 : 0);
+        this.ui.mpObjCount.textContent = `${doneCount}/3`;
+
+        this.ui.objTraverse.classList.toggle('done', d1);
+        this.ui.objTraverseVal.textContent = `${Math.floor(secDist)} / ${SECTOR_LENGTH_M}m`;
+        this.ui.objTraverseFill.style.width = `${clamp((secDist / SECTOR_LENGTH_M) * 100, 0, 100)}%`;
+
+        this.ui.objSamples.classList.toggle('done', d2);
+        this.ui.objSamplesVal.textContent = `${Math.min(secSamples, sampleGoal)} / ${sampleGoal}`;
+        this.ui.objSamplesFill.style.width = `${clamp((secSamples / sampleGoal) * 100, 0, 100)}%`;
+
+        this.ui.objRelics.classList.toggle('done', d3);
+        this.ui.objRelicsVal.textContent = `${Math.min(secRelics, relicGoal)} / ${relicGoal}`;
+        this.ui.objRelicsFill.style.width = `${clamp((secRelics / relicGoal) * 100, 0, 100)}%`;
+
+        if (d2 && !this.objLogged.samples) {
+          this.objLogged.samples = true;
+          this.logComm('Objective complete: Sample quota met!', 'ok');
+        }
+        if (d3 && !this.objLogged.relics) {
+          this.objLogged.relics = true;
+          this.logComm('Objective complete: Relic secured!', 'ok');
+        }
+
+        // Rover Telemetry cells
+        const pitchDeg = Math.round((-wrapAngle(r.angle) * 180) / Math.PI);
+        const altM = Math.max(0, (this.terrain.getHeight(r.x) - 25 - r.y) / PPM);
+        this.ui.telePitch.textContent = `${pitchDeg >= 0 ? '+' : ''}${pitchDeg}°`;
+        this.ui.teleAlt.textContent = `${altM.toFixed(1)}m`;
+        this.ui.teleWind.textContent = this.stormStrength > 0.6 ? 'HIGH' : this.stormStrength > 0.2 ? 'MOD' : 'LOW';
+        this.ui.teleScan.textContent = this.scanCooldown > 0 ? `${this.scanCooldown.toFixed(1)}s` : 'READY';
+        this.ui.teleScan.style.color = this.scanCooldown > 0 ? '#ffae42' : '#4de8f4';
+
+        // Mini radar blip for nearest uncollected relic within 900px
+        let nearest = null;
+        let nearestDist = 900;
+        for (const c of this.collectibles) {
+          if (c.collected || c.kind !== 'relic') continue;
+          const d = Math.hypot(c.x - r.x, c.y - r.y);
+          if (d < nearestDist) {
+            nearestDist = d;
+            nearest = c;
+          }
+        }
+        if (nearest) {
+          const rx = clamp((nearest.x - r.x) / 900, -1, 1);
+          const ry = clamp((nearest.y - r.y) / 900, -1, 1);
+          this.ui.radarBlip.style.left = `${50 + rx * 38}%`;
+          this.ui.radarBlip.style.top = `${50 + ry * 38}%`;
+          this.ui.radarBlip.classList.remove('hidden');
+        } else {
+          this.ui.radarBlip.classList.add('hidden');
+        }
       }
     }
 

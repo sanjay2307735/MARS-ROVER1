@@ -3,55 +3,77 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>ARES-7 — Mars Rover</title>
+  <title>ARES-7 — Mars Rover Mission Command</title>
   <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <div id="game-shell">
-    <canvas id="gameCanvas" aria-label="ARES-7 Mars Rover game canvas"></canvas>
+  <div id="game-shell" class="game-shell">
+    <!-- Full-Viewport Game Canvas Stage -->
+    <div id="viewport-stage" class="viewport-stage">
+      <canvas id="gameCanvas" aria-label="ARES-7 Mars Rover game canvas"></canvas>
 
-    <!-- In-Game Telemetry HUD -->
+      <!-- Subtle Sci-Fi Viewport Frame & Corner Reticles -->
+      <div class="viewport-fx" aria-hidden="true">
+        <div class="scanline-veil"></div>
+        <div class="corner-bracket cb-tl"></div>
+        <div class="corner-bracket cb-tr"></div>
+        <div class="corner-bracket cb-bl"></div>
+        <div class="corner-bracket cb-br"></div>
+        <div id="status-edge-glow" class="status-edge-glow"></div>
+      </div>
+    </div>
+
+    <!-- Top Tactical Telemetry HUD -->
     <header id="hud" class="hud hidden" aria-live="polite">
       <div class="hud-left">
-        <div class="gauge" data-type="hull">
-          <img src="assets/images/icon-hull.svg" alt="" class="gauge-icon" />
-          <div class="gauge-body">
-            <div class="gauge-label">
-              <span>HULL</span>
-              <span id="hull-val">100%</span>
-            </div>
-            <div class="gauge-track"><div id="hull-bar" class="gauge-fill hull-fill"></div></div>
-          </div>
+        <div class="brand-chip">
+          <span class="live-dot"></span>
+          <span class="brand-code">ARES-7</span>
+          <span class="brand-sol">SOL 412</span>
         </div>
 
-        <div class="gauge" data-type="battery">
-          <img src="assets/images/icon-battery.svg" alt="" class="gauge-icon" />
-          <div class="gauge-body">
-            <div class="gauge-label">
-              <span>BAT</span>
-              <span id="bat-val">100%</span>
+        <div class="gauges-row">
+          <div class="gauge" data-type="hull">
+            <img src="assets/images/icon-hull.svg" alt="" class="gauge-icon" />
+            <div class="gauge-body">
+              <div class="gauge-label">
+                <span>HULL</span>
+                <span id="hull-val">100%</span>
+              </div>
+              <div class="gauge-track"><div id="hull-bar" class="gauge-fill hull-fill"></div></div>
             </div>
-            <div class="gauge-track"><div id="bat-bar" class="gauge-fill bat-fill"></div></div>
           </div>
-        </div>
 
-        <div class="gauge" data-type="boost">
-          <img src="assets/images/icon-boost.svg" alt="" class="gauge-icon" />
-          <div class="gauge-body">
-            <div class="gauge-label">
-              <span>RCS</span>
-              <span id="boost-val">100%</span>
+          <div class="gauge" data-type="battery">
+            <img src="assets/images/icon-battery.svg" alt="" class="gauge-icon" />
+            <div class="gauge-body">
+              <div class="gauge-label">
+                <span>BAT</span>
+                <span id="bat-val">100%</span>
+              </div>
+              <div class="gauge-track"><div id="bat-bar" class="gauge-fill bat-fill"></div></div>
             </div>
-            <div class="gauge-track"><div id="boost-bar" class="gauge-fill boost-fill"></div></div>
+          </div>
+
+          <div class="gauge" data-type="boost">
+            <img src="assets/images/icon-boost.svg" alt="" class="gauge-icon" />
+            <div class="gauge-body">
+              <div class="gauge-label">
+                <span>RCS</span>
+                <span id="boost-val">100%</span>
+              </div>
+              <div class="gauge-track"><div id="boost-bar" class="gauge-fill boost-fill"></div></div>
+            </div>
           </div>
         </div>
       </div>
 
       <div class="hud-center">
         <div class="sector-pill">
+          <span class="sector-beacon"></span>
           <span id="sector-tag">SECTOR 1</span>
-          <span class="dot">•</span>
+          <span class="dot">//</span>
           <span id="sector-name">JEZERO CRATER</span>
         </div>
         <div class="distance-wrap">
@@ -86,11 +108,119 @@
             <img src="assets/images/icon-radar.svg" alt="" />
             <span id="scan-cd" class="scan-cd"></span>
           </button>
+          <button id="btn-mission-toggle" class="icon-btn mission-toggle-btn active" title="Mission Panel (Tab)" aria-label="Toggle Mission Panel" aria-expanded="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2"/>
+              <line x1="15" y1="4" x2="15" y2="20"/>
+              <line x1="7" y1="9" x2="11.5" y2="9"/>
+              <line x1="7" y1="13" x2="11.5" y2="13"/>
+            </svg>
+          </button>
           <button id="btn-mute" class="icon-btn" title="Mute / Unmute (M)" aria-label="Toggle Sound">🔊</button>
-          <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause Game">❚❚</button>
+          <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause Game">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="5" width="4" height="14" rx="1"/>
+              <rect x="14" y="5" width="4" height="14" rx="1"/>
+            </svg>
+          </button>
         </div>
       </div>
     </header>
+
+    <!-- Collapsible Sci-Fi Mission Control Panel -->
+    <aside id="mission-panel" class="mission-panel hidden" aria-label="Mission telemetry and objectives panel">
+      <div class="mp-header">
+        <div class="mp-title-wrap">
+          <span class="live-dot"></span>
+          <div>
+            <div class="mp-kicker">MISSION CONTROL</div>
+            <div class="mp-heading">SURFACE LINK</div>
+          </div>
+        </div>
+        <button id="btn-mission-close" class="mp-close" title="Collapse Panel (Tab)" aria-label="Collapse Mission Panel">✕</button>
+      </div>
+
+      <!-- Active Sector Coordinates -->
+      <div class="mp-card sector-card">
+        <div class="mp-card-top">
+          <span id="mp-sector-code" class="mp-code">SEC-01</span>
+          <span id="mp-env-badge" class="env-badge clear">CLEAR</span>
+        </div>
+        <div id="mp-sector-title" class="mp-sector-title">JEZERO CRATER</div>
+        <div id="mp-coords" class="mp-coords">18.38° N • 77.58° E</div>
+      </div>
+
+      <!-- Live Objectives -->
+      <div class="mp-section">
+        <div class="mp-section-label">
+          <span>ACTIVE OBJECTIVES</span>
+          <span id="mp-obj-count" class="mp-mono">0/3</span>
+        </div>
+
+        <div id="obj-traverse" class="obj-item">
+          <div class="obj-row">
+            <span class="obj-check"></span>
+            <span class="obj-title">Traverse Sector</span>
+            <span id="obj-traverse-val" class="obj-val">0 / 1500m</span>
+          </div>
+          <div class="obj-bar"><div id="obj-traverse-fill" class="obj-fill"></div></div>
+        </div>
+
+        <div id="obj-samples" class="obj-item">
+          <div class="obj-row">
+            <span class="obj-check"></span>
+            <span class="obj-title">Collect Samples</span>
+            <span id="obj-samples-val" class="obj-val">0 / 15</span>
+          </div>
+          <div class="obj-bar"><div id="obj-samples-fill" class="obj-fill cyan"></div></div>
+        </div>
+
+        <div id="obj-relics" class="obj-item">
+          <div class="obj-row">
+            <span class="obj-check"></span>
+            <span class="obj-title">Scan Ancient Relic</span>
+            <span id="obj-relics-val" class="obj-val">0 / 1</span>
+          </div>
+          <div class="obj-bar"><div id="obj-relics-fill" class="obj-fill gold"></div></div>
+        </div>
+      </div>
+
+      <!-- Live Rover Telemetry & Mini Radar -->
+      <div class="mp-section">
+        <div class="mp-section-label">
+          <span>ROVER TELEMETRY</span>
+          <span class="mp-mono">LIVE</span>
+        </div>
+        <div class="telemetry-row">
+          <div class="radar-widget" aria-hidden="true">
+            <div class="radar-ring r1"></div>
+            <div class="radar-ring r2"></div>
+            <div class="radar-cross-h"></div>
+            <div class="radar-cross-v"></div>
+            <div id="radar-sweep" class="radar-sweep"></div>
+            <div id="radar-blip" class="radar-blip hidden"></div>
+            <div class="radar-center"></div>
+          </div>
+          <div class="telemetry-grid">
+            <div class="tele-cell"><span>PITCH</span><strong id="tele-pitch">0°</strong></div>
+            <div class="tele-cell"><span>ALT</span><strong id="tele-alt">0.0m</strong></div>
+            <div class="tele-cell"><span>WIND</span><strong id="tele-wind">LOW</strong></div>
+            <div class="tele-cell"><span>SCAN</span><strong id="tele-scan">READY</strong></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mission Comms Log -->
+      <div class="mp-section mp-log-section">
+        <div class="mp-section-label">
+          <span>COMMS LOG</span>
+          <span class="mp-mono">CH-04</span>
+        </div>
+        <ul id="comms-log" class="comms-log">
+          <li class="log-entry info"><span class="log-time">00:00</span><span>Standing by for surface deploy.</span></li>
+        </ul>
+      </div>
+    </aside>
 
     <!-- Dynamic Status Banner (Storm / Flip / Low Battery) -->
     <div id="alert-banner" class="alert-banner hidden" role="status"></div>
@@ -98,27 +228,34 @@
     <!-- Start / Title Screen -->
     <section id="screen-start" class="overlay">
       <div class="panel start-panel">
+        <div class="panel-top-strip">
+          <span class="strip-code">MARS EXPEDITION // ARES-7</span>
+          <span class="strip-status"><i class="live-dot"></i> UPLINK READY</span>
+        </div>
+
         <div class="badge-wrap">
+          <div class="badge-orbit"></div>
           <img src="assets/images/rover-badge.svg" alt="ARES-7 Mars Rover Mission Patch" class="mission-badge" />
         </div>
-        <div class="eyebrow">SOL 412 • SURFACE EXPEDITION</div>
+
+        <div class="eyebrow">SOL 412 • JEZERO CRATER DROP ZONE</div>
         <h1 class="game-title">ARES-7</h1>
-        <p class="subtitle">Navigate canyons, boost over craters, survive Martian dust storms, and scan buried relics across three hostile sectors.</p>
+        <p class="subtitle">Command the next-gen 6-wheel rover across hostile Martian canyons. Harness solar beams, outrun dust storms, and pulse your scanner to uncover buried relics.</p>
 
         <div class="mode-selector" role="radiogroup" aria-label="Game mode">
           <button class="mode-btn active" data-mode="campaign" aria-checked="true">
             <strong>MISSION SECTORS</strong>
-            <span>3 Sectors • 4.5 km</span>
+            <span>3 Sectors • 4.5 km Traverse</span>
           </button>
           <button class="mode-btn" data-mode="endless" aria-checked="false">
             <strong>FREE TRAVERSE</strong>
-            <span>Endless Survival</span>
+            <span>Endless Survival Ops</span>
           </button>
         </div>
 
         <div class="cta-row">
           <button id="btn-start" class="primary-btn">
-            <span>DEPLOY ROVER</span>
+            <span>INITIATE DEPLOYMENT</span>
             <span class="btn-arrow">→</span>
           </button>
         </div>
@@ -132,10 +269,10 @@
         </div>
 
         <div class="controls-grid">
-          <div class="ctrl"><kbd>A / D</kbd> or <kbd>← / →</kbd><span>Drive / Pitch</span></div>
-          <div class="ctrl"><kbd>W / ↑ / Space</kbd><span>RCS Jump / Hover</span></div>
+          <div class="ctrl"><kbd>A / D</kbd><span>Drive / Pitch</span></div>
+          <div class="ctrl"><kbd>Space / W</kbd><span>RCS Boost</span></div>
           <div class="ctrl"><kbd>F</kbd><span>Scanner Pulse</span></div>
-          <div class="ctrl"><kbd>P</kbd> / <kbd>R</kbd> / <kbd>M</kbd><span>Pause / Retry / Mute</span></div>
+          <div class="ctrl"><kbd>Tab</kbd><span>Mission Panel</span></div>
         </div>
       </div>
     </section>
@@ -143,12 +280,16 @@
     <!-- Pause Overlay -->
     <section id="screen-pause" class="overlay hidden">
       <div class="panel compact-panel">
-        <div class="eyebrow">TELEMETRY STANDBY</div>
+        <div class="panel-top-strip">
+          <span class="strip-code">SYS // STANDBY</span>
+          <span class="strip-status"><i class="live-dot warn"></i> PAUSED</span>
+        </div>
+        <div class="eyebrow">TELEMETRY HOLD</div>
         <h2>PAUSED</h2>
         <div class="panel-actions">
-          <button id="btn-resume" class="primary-btn">RESUME</button>
-          <button id="btn-restart-pause" class="secondary-btn">RESTART</button>
-          <button id="btn-menu-pause" class="ghost-btn">MAIN MENU</button>
+          <button id="btn-resume" class="primary-btn">RESUME MISSION</button>
+          <button id="btn-restart-pause" class="secondary-btn">RESTART RUN</button>
+          <button id="btn-menu-pause" class="ghost-btn">ABORT TO MENU</button>
         </div>
       </div>
     </section>
@@ -156,6 +297,10 @@
     <!-- Sector Clear Overlay -->
     <section id="screen-sector" class="overlay hidden">
       <div class="panel compact-panel">
+        <div class="panel-top-strip">
+          <span class="strip-code">UPLINK // CONFIRMED</span>
+          <span class="strip-status"><i class="live-dot ok"></i> CLEARED</span>
+        </div>
         <div class="eyebrow success-text">CHECKPOINT UPLINK COMPLETE</div>
         <h2 id="sector-clear-title">SECTOR 1 CLEARED</h2>
         <p id="sector-clear-desc" class="subtitle"></p>
@@ -166,7 +311,7 @@
           <div class="sum-card"><span>HULL</span><strong id="sc-hull">100%</strong></div>
         </div>
         <div class="panel-actions">
-          <button id="btn-next-sector" class="primary-btn">NEXT SECTOR →</button>
+          <button id="btn-next-sector" class="primary-btn">PROCEED TO NEXT SECTOR →</button>
         </div>
       </div>
     </section>
@@ -174,6 +319,10 @@
     <!-- Game Over / Victory Overlay -->
     <section id="screen-gameover" class="overlay hidden">
       <div class="panel compact-panel">
+        <div class="panel-top-strip">
+          <span class="strip-code">DEBRIEF // REPORT</span>
+          <span id="go-status-chip" class="strip-status"><i class="live-dot err"></i> OFFLINE</span>
+        </div>
         <div id="go-eyebrow" class="eyebrow danger-text">SIGNAL LOST</div>
         <h2 id="go-title">MISSION ENDED</h2>
         <p id="go-reason" class="subtitle">Hull integrity compromised during rough landing.</p>
