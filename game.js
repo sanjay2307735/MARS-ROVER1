@@ -145,7 +145,9 @@
       bestDist: 0,
       totalRelics: 0,
       muted: false,
-      volume: 70,
+      musicVolume: 60,
+      sfxVolume: 80,
+      sensitivity: 100,
       roverSpeed: 100,
       difficulty: 'standard',
       reducedStorms: false,
@@ -156,7 +158,9 @@
       const raw = localStorage.getItem(STORAGE_KEY);
       if (!raw) return defaults;
       const parsed = JSON.parse(raw);
-      const vol = parsed.volume === undefined ? 70 : clamp(Number(parsed.volume) || 0, 0, 100);
+      const mVol = parsed.musicVolume === undefined ? 60 : clamp(Number(parsed.musicVolume) || 0, 0, 100);
+      const sVol = parsed.sfxVolume === undefined ? 80 : clamp(Number(parsed.sfxVolume) || 0, 0, 100);
+      const sens = parsed.sensitivity === undefined ? 100 : clamp(Number(parsed.sensitivity) || 100, 60, 150);
       const spd = parsed.roverSpeed === undefined ? 100 : clamp(Number(parsed.roverSpeed) || 100, 60, 150);
       const diff = ['explorer', 'standard', 'hardcore'].includes(parsed.difficulty) ? parsed.difficulty : 'standard';
       return {
@@ -164,7 +168,9 @@
         bestDist: Number(parsed.bestDist) || 0,
         totalRelics: Number(parsed.totalRelics) || 0,
         muted: Boolean(parsed.muted),
-        volume: vol,
+        musicVolume: mVol,
+        sfxVolume: sVol,
+        sensitivity: sens,
         roverSpeed: spd,
         difficulty: diff,
         reducedStorms: Boolean(parsed.reducedStorms),
@@ -186,12 +192,13 @@
 
   // ------------------------ Procedural Web Audio ------------------------
   class SoundEngine {
-    constructor(muted, volumePct = 70) {
+    constructor(muted, musicPct = 60, sfxPct = 80) {
       this.ctx = null;
       this.master = null;
       this.noiseBuffer = null;
       this.muted = muted;
-      this.volume = clamp(volumePct / 100, 0, 1) * 0.6;
+      this.musicVol = clamp(musicPct / 100, 0, 1);
+      this.sfxVol = clamp(sfxPct / 100, 0, 1) * 0.6;
       this.motorOsc = null;
       this.motorGain = null;
       this.thrusterGain = null;
@@ -217,7 +224,7 @@
       try {
         this.ctx = new AudioCtx();
         this.master = this.ctx.createGain();
-        this.master.gain.value = this.muted ? 0 : this.volume;
+        this.master.gain.value = this.muted ? 0 : this.sfxVol;
         this.master.connect(this.ctx.destination);
 
         // Shared white noise buffer
@@ -289,7 +296,7 @@
 
         // Atmospheric Mars ambient background music (warm D-minor/sus2 space pad)
         this.musicGain = this.ctx.createGain();
-        this.musicGain.gain.value = 0.055;
+        this.musicGain.gain.value = 0.065 * this.musicVol;
         const musicFilter = this.ctx.createBiquadFilter();
         musicFilter.type = 'lowpass';
         musicFilter.frequency.value = 360;
@@ -317,14 +324,21 @@
     setMuted(muted) {
       this.muted = muted;
       if (this.master && this.ctx) {
-        this.master.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.04);
+        this.master.gain.setTargetAtTime(muted ? 0 : this.sfxVol, this.ctx.currentTime, 0.04);
       }
     }
 
-    setVolume(volumePct) {
-      this.volume = clamp(volumePct / 100, 0, 1) * 0.6;
+    setMusicVolume(pct) {
+      this.musicVol = clamp(pct / 100, 0, 1);
+      if (this.musicGain && this.ctx) {
+        this.musicGain.gain.setTargetAtTime(0.065 * this.musicVol, this.ctx.currentTime, 0.05);
+      }
+    }
+
+    setSfxVolume(pct) {
+      this.sfxVol = clamp(pct / 100, 0, 1) * 0.6;
       if (this.master && this.ctx && !this.muted) {
-        this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
+        this.master.gain.setTargetAtTime(this.sfxVol, this.ctx.currentTime, 0.04);
       }
     }
 
@@ -354,7 +368,7 @@
       this.windFilter.frequency.setTargetAtTime(160 + stormStrength * 340, now, 0.3);
 
       if (this.musicGain) {
-        this.musicGain.gain.setTargetAtTime(active ? 0.065 : 0.045, now, 0.4);
+        this.musicGain.gain.setTargetAtTime((active ? 0.065 : 0.045) * this.musicVol, now, 0.4);
       }
     }
 
@@ -575,7 +589,7 @@
       this.obstacleRenderer = new window.MarsRenderers.ObstacleRenderer();
       this.collectibleRenderer = new window.MarsRenderers.CollectibleRenderer();
       this.save = loadSave();
-      this.sound = new SoundEngine(this.save.muted, this.save.volume);
+      this.sound = new SoundEngine(this.save.muted, this.save.musicVolume, this.save.sfxVolume);
 
       // UI References
       this.ui = {
@@ -644,8 +658,12 @@
         menuSettings: document.getElementById('menu-settings'),
         menuCredits: document.getElementById('menu-credits'),
         setAudioToggle: document.getElementById('set-audio-toggle'),
-        setVolumeSlider: document.getElementById('set-volume-slider'),
-        setVolumeVal: document.getElementById('set-volume-val'),
+        setMusicSlider: document.getElementById('set-music-slider'),
+        setMusicVal: document.getElementById('set-music-val'),
+        setSfxSlider: document.getElementById('set-sfx-slider'),
+        setSfxVal: document.getElementById('set-sfx-val'),
+        setSensSlider: document.getElementById('set-sens-slider'),
+        setSensVal: document.getElementById('set-sens-val'),
         setSpeedSlider: document.getElementById('set-speed-slider'),
         setSpeedVal: document.getElementById('set-speed-val'),
         setStormsToggle: document.getElementById('set-storms-toggle'),
@@ -910,7 +928,13 @@
 
       document.getElementById('btn-settings-back').addEventListener('click', () => {
         this.sound.playClick();
-        this.switchMenuView('home');
+        if (this.state === 'paused') {
+          this.ui.menuSettings.classList.add('hidden');
+          this.ui.screenStart.classList.add('hidden');
+          this.ui.screenPause.classList.remove('hidden');
+        } else {
+          this.switchMenuView('home');
+        }
       });
 
       document.getElementById('btn-credits-back').addEventListener('click', () => {
@@ -932,18 +956,33 @@
         this.applySettingsUI();
       });
 
-      this.ui.setVolumeSlider.addEventListener('input', (e) => {
+      this.ui.setMusicSlider.addEventListener('input', (e) => {
         this.sound.unlock();
         const val = Number(e.target.value);
-        this.save.volume = val;
+        this.save.musicVolume = val;
+        this.sound.setMusicVolume(val);
+        this.ui.setMusicVal.textContent = `${val}%`;
+        writeSave(this.save);
+      });
+
+      this.ui.setSfxSlider.addEventListener('input', (e) => {
+        this.sound.unlock();
+        const val = Number(e.target.value);
+        this.save.sfxVolume = val;
         if (val > 0 && this.save.muted) {
           this.save.muted = false;
           this.updateMuteIcon();
         }
-        this.sound.setVolume(val);
-        this.ui.setVolumeVal.textContent = `${val}%`;
+        this.sound.setSfxVolume(val);
+        this.ui.setSfxVal.textContent = `${val}%`;
         writeSave(this.save);
-        this.applySettingsUI();
+      });
+
+      this.ui.setSensSlider.addEventListener('input', (e) => {
+        const val = clamp(Number(e.target.value) || 100, 60, 150);
+        this.save.sensitivity = val;
+        this.ui.setSensVal.textContent = `${val}%`;
+        writeSave(this.save);
       });
 
       if (this.ui.setSpeedSlider) {
@@ -1015,6 +1054,17 @@
       document.getElementById('btn-replay-tutorial').addEventListener('click', () => {
         this.sound.playClick();
         this.replayTutorial();
+      });
+
+      document.getElementById('btn-settings-pause').addEventListener('click', () => {
+        this.sound.playClick();
+        this.ui.screenPause.classList.add('hidden');
+        this.ui.screenStart.classList.remove('hidden');
+        this.ui.menuHome.classList.add('hidden');
+        this.ui.menuCredits.classList.add('hidden');
+        this.ui.menuSettings.classList.remove('hidden');
+        this.ui.menuSettings.classList.add('active');
+        this.currentMenuView = 'settings';
       });
 
       document.getElementById('btn-restart-pause').addEventListener('click', () => {
@@ -1148,9 +1198,17 @@
         this.ui.setAudioToggle.textContent = this.save.muted ? 'OFF' : 'ON';
         this.ui.setAudioToggle.classList.toggle('on', !this.save.muted);
       }
-      if (this.ui.setVolumeSlider) {
-        this.ui.setVolumeSlider.value = String(this.save.volume);
-        this.ui.setVolumeVal.textContent = `${this.save.volume}%`;
+      if (this.ui.setMusicSlider) {
+        this.ui.setMusicSlider.value = String(this.save.musicVolume);
+        this.ui.setMusicVal.textContent = `${this.save.musicVolume}%`;
+      }
+      if (this.ui.setSfxSlider) {
+        this.ui.setSfxSlider.value = String(this.save.sfxVolume);
+        this.ui.setSfxVal.textContent = `${this.save.sfxVolume}%`;
+      }
+      if (this.ui.setSensSlider) {
+        this.ui.setSensSlider.value = String(this.save.sensitivity);
+        this.ui.setSensVal.textContent = `${this.save.sensitivity}%`;
       }
       if (this.ui.setSpeedSlider) {
         this.ui.setSpeedSlider.value = String(this.save.roverSpeed);
@@ -2138,6 +2196,7 @@
       r.surfaceType = surfaceType;
       const canDrive = r.battery > 0.1;
       const speedMult = ((this.save.roverSpeed || 100) / 100) * surf.speedMult;
+      const sensMult = (this.save.sensitivity || 100) / 100;
 
       if (r.grounded) {
         // Traction & normal force on Martian regolith (scaled by surface type, slope & storms)
@@ -2160,7 +2219,7 @@
           r.battery = Math.max(0, r.battery - 0.5 * dt);
         } else if (throttle !== 0 && canDrive) {
           const baseAccel = isOpposing ? 860 : throttle > 0 ? 600 : 480;
-          const accel = baseAccel * speedMult * traction;
+          const accel = baseAccel * speedMult * sensMult * traction;
           r.vx += throttle * accel * dt;
           r.battery = Math.max(0, r.battery - 1.75 * dt);
         } else {
@@ -2208,7 +2267,7 @@
         if (this.keys.brake) {
           r.angVel *= Math.pow(0.04, dt);
         } else if (throttle !== 0) {
-          r.angVel = clamp(r.angVel + throttle * 9.8 * dt, -5.6, 5.6);
+          r.angVel = clamp(r.angVel + throttle * 9.8 * sensMult * dt, -5.6, 5.6);
         } else {
           r.angVel *= Math.pow(0.22, dt);
         }

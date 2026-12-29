@@ -344,12 +344,34 @@
 
           <div class="setting-row setting-slider-row">
             <div class="setting-info">
-              <strong>MASTER VOLUME</strong>
-              <span>Adjust sound engine intensity</span>
+              <strong>MUSIC VOLUME</strong>
+              <span>Ambient Mars synth pad level</span>
             </div>
             <div class="slider-wrap">
-              <input id="set-volume-slider" class="sci-slider" type="range" min="0" max="100" step="5" value="70" aria-label="Master volume" />
-              <span id="set-volume-val" class="slider-val">70%</span>
+              <input id="set-music-slider" class="sci-slider" type="range" min="0" max="100" step="5" value="60" aria-label="Music volume" />
+              <span id="set-music-val" class="slider-val">60%</span>
+            </div>
+          </div>
+
+          <div class="setting-row setting-slider-row">
+            <div class="setting-info">
+              <strong>SOUND VOLUME</strong>
+              <span>Rover engine, wheels &amp; SFX level</span>
+            </div>
+            <div class="slider-wrap">
+              <input id="set-sfx-slider" class="sci-slider" type="range" min="0" max="100" step="5" value="80" aria-label="Sound volume" />
+              <span id="set-sfx-val" class="slider-val">80%</span>
+            </div>
+          </div>
+
+          <div class="setting-row setting-slider-row">
+            <div class="setting-info">
+              <strong>CONTROL SENSITIVITY</strong>
+              <span>Steering &amp; mid-air pitch responsiveness</span>
+            </div>
+            <div class="slider-wrap">
+              <input id="set-sens-slider" class="sci-slider" type="range" min="60" max="150" step="10" value="100" aria-label="Control sensitivity" />
+              <span id="set-sens-val" class="slider-val">100%</span>
             </div>
           </div>
 
@@ -467,6 +489,7 @@
         <h2>PAUSED</h2>
         <div class="panel-actions">
           <button id="btn-resume" class="primary-btn">RESUME MISSION</button>
+          <button id="btn-settings-pause" class="secondary-btn">SETTINGS</button>
           <button id="btn-replay-tutorial" class="secondary-btn">REPLAY TUTORIAL</button>
           <button id="btn-restart-pause" class="secondary-btn">RESTART RUN</button>
           <button id="btn-menu-pause" class="ghost-btn">ABORT TO MENU</button>
