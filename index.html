@@ -225,42 +225,69 @@
     <!-- Dynamic Status Banner (Storm / Flip / Low Battery) -->
     <div id="alert-banner" class="alert-banner hidden" role="status"></div>
 
-    <!-- Start / Title Screen -->
-    <section id="screen-start" class="overlay">
-      <div class="panel start-panel">
+    <!-- Animated Mars Rover Main Menu (Home / Settings / Credits) -->
+    <section id="screen-start" class="overlay menu-overlay">
+      <!-- Attractive Animated Atmospheric Backdrop -->
+      <div class="menu-backdrop" aria-hidden="true">
+        <div class="orbit-ring orbit-r1"></div>
+        <div class="orbit-ring orbit-r2"></div>
+        <div class="menu-planet-glow"></div>
+        <div class="menu-scan-sweep"></div>
+        <div class="menu-grid-floor"></div>
+        <div class="menu-embers">
+          <span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span>
+          <span></span><span></span><span></span><span></span>
+        </div>
+      </div>
+
+      <!-- View 1: Main Menu Home -->
+      <div id="menu-home" class="panel start-panel menu-view active">
         <div class="panel-top-strip">
           <span class="strip-code">MARS EXPEDITION // ARES-7</span>
           <span class="strip-status"><i class="live-dot"></i> UPLINK READY</span>
         </div>
 
-        <div class="badge-wrap">
+        <div class="badge-wrap menu-stagger s1">
           <div class="badge-orbit"></div>
+          <div class="badge-orbit inner"></div>
           <img src="assets/images/rover-badge.svg" alt="ARES-7 Mars Rover Mission Patch" class="mission-badge" />
         </div>
 
-        <div class="eyebrow">SOL 412 • JEZERO CRATER DROP ZONE</div>
-        <h1 class="game-title">ARES-7</h1>
-        <p class="subtitle">Command the next-gen 6-wheel rover across hostile Martian canyons. Harness solar beams, outrun dust storms, and pulse your scanner to uncover buried relics.</p>
+        <div class="eyebrow menu-stagger s2">SOL 412 • MARS ROVER EXPEDITION</div>
+        <h1 class="game-title menu-stagger s2">MARS ROVER</h1>
+        <div class="title-subcode menu-stagger s2">UNIT ARES-7 // JEZERO SECTOR</div>
 
-        <div class="mode-selector" role="radiogroup" aria-label="Game mode">
+        <div class="mode-selector menu-stagger s3" role="radiogroup" aria-label="Game mode">
           <button class="mode-btn active" data-mode="campaign" aria-checked="true">
             <strong>MISSION SECTORS</strong>
-            <span>3 Sectors • 4.5 km Traverse</span>
+            <span>3 Sectors • 4.5 km</span>
           </button>
           <button class="mode-btn" data-mode="endless" aria-checked="false">
             <strong>FREE TRAVERSE</strong>
-            <span>Endless Survival Ops</span>
+            <span>Endless Survival</span>
           </button>
         </div>
 
-        <div class="cta-row">
-          <button id="btn-start" class="primary-btn">
-            <span>INITIATE DEPLOYMENT</span>
+        <nav class="menu-nav menu-stagger s3" aria-label="Main menu">
+          <button id="btn-start" class="primary-btn menu-btn">
+            <span class="btn-icon">▶</span>
+            <span>START MISSION</span>
             <span class="btn-arrow">→</span>
           </button>
-        </div>
+          <div class="menu-secondary-row">
+            <button id="btn-open-settings" class="secondary-btn menu-btn">
+              <span class="btn-icon">⚙</span>
+              <span>SETTINGS</span>
+            </button>
+            <button id="btn-open-credits" class="secondary-btn menu-btn">
+              <span class="btn-icon">★</span>
+              <span>CREDITS</span>
+            </button>
+          </div>
+        </nav>
 
-        <div class="best-strip">
+        <div class="best-strip menu-stagger s4">
           <div><span class="best-label">BEST SCORE</span><strong id="start-best-score">0</strong></div>
           <div class="divider"></div>
           <div><span class="best-label">MAX DISTANCE</span><strong id="start-best-dist">0m</strong></div>
@@ -268,11 +295,132 @@
           <div><span class="best-label">RELICS</span><strong id="start-best-relics">0</strong></div>
         </div>
 
-        <div class="controls-grid">
+        <div class="controls-grid menu-stagger s4">
           <div class="ctrl"><kbd>A / D</kbd><span>Drive / Pitch</span></div>
           <div class="ctrl"><kbd>Space / W</kbd><span>RCS Boost</span></div>
-          <div class="ctrl"><kbd>F</kbd><span>Scanner Pulse</span></div>
+          <div class="ctrl"><kbd>F</kbd><span>Scanner</span></div>
           <div class="ctrl"><kbd>Tab</kbd><span>Mission Panel</span></div>
+        </div>
+      </div>
+
+      <!-- View 2: Settings Panel -->
+      <div id="menu-settings" class="panel compact-panel menu-view hidden" aria-label="Game settings">
+        <div class="panel-top-strip">
+          <span class="strip-code">SYS // CONFIGURATION</span>
+          <span class="strip-status"><i class="live-dot ok"></i> SYNCED</span>
+        </div>
+
+        <div class="eyebrow">ROVER &amp; DISPLAY OPTIONS</div>
+        <h2>SETTINGS</h2>
+
+        <div class="settings-list">
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>AUDIO OUTPUT</strong>
+              <span>Master rover &amp; SFX synthesizer</span>
+            </div>
+            <button id="set-audio-toggle" class="toggle-chip on" type="button">ON</button>
+          </div>
+
+          <div class="setting-row setting-slider-row">
+            <div class="setting-info">
+              <strong>MASTER VOLUME</strong>
+              <span>Adjust sound engine intensity</span>
+            </div>
+            <div class="slider-wrap">
+              <input id="set-volume-slider" class="sci-slider" type="range" min="0" max="100" step="5" value="70" aria-label="Master volume" />
+              <span id="set-volume-val" class="slider-val">70%</span>
+            </div>
+          </div>
+
+          <div class="setting-row setting-col">
+            <div class="setting-info">
+              <strong>MISSION DIFFICULTY</strong>
+              <span>Scales hazard damage &amp; storm intensity</span>
+            </div>
+            <div class="seg-group" role="radiogroup" aria-label="Difficulty">
+              <button class="seg-btn" data-diff="explorer" type="button">EXPLORER</button>
+              <button class="seg-btn active" data-diff="standard" type="button">STANDARD</button>
+              <button class="seg-btn" data-diff="hardcore" type="button">HARDCORE</button>
+            </div>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>DUST STORMS</strong>
+              <span>Atmospheric haze &amp; wind streaks</span>
+            </div>
+            <button id="set-storms-toggle" class="toggle-chip on" type="button">NORMAL</button>
+          </div>
+
+          <div class="setting-row">
+            <div class="setting-info">
+              <strong>VIEWPORT SCANLINES</strong>
+              <span>Subtle cockpit CRT scanline overlay</span>
+            </div>
+            <button id="set-scanlines-toggle" class="toggle-chip on" type="button">ON</button>
+          </div>
+
+          <div class="setting-row danger-row">
+            <div class="setting-info">
+              <strong>SAVED RECORDS</strong>
+              <span>Clear local score, distance &amp; relics</span>
+            </div>
+            <button id="btn-reset-records" class="danger-chip" type="button">RESET</button>
+          </div>
+        </div>
+
+        <div class="panel-actions">
+          <button id="btn-settings-back" class="primary-btn menu-btn">← BACK TO MENU</button>
+        </div>
+      </div>
+
+      <!-- View 3: Credits Panel -->
+      <div id="menu-credits" class="panel compact-panel menu-view hidden" aria-label="Game credits">
+        <div class="panel-top-strip">
+          <span class="strip-code">ARCHIVE // CREDITS</span>
+          <span class="strip-status"><i class="live-dot warn"></i> VER 2.0</span>
+        </div>
+
+        <div class="eyebrow">EXPEDITION DOSSIER</div>
+        <h2>CREDITS</h2>
+
+        <div class="credits-viewport">
+          <div class="credits-track">
+            <div class="credit-block">
+              <span class="credit-role">COMMANDING TITLE</span>
+              <strong>ARES-7 — MARS ROVER</strong>
+              <p>An offline-ready HTML5 Canvas exploration &amp; physics experience.</p>
+            </div>
+            <div class="credit-block">
+              <span class="credit-role">DESIGN &amp; ENGINEERING</span>
+              <strong>Antigravity &amp; Mission Crew</strong>
+              <p>Rocker-bogie physics, procedural terrain &amp; sector progression.</p>
+            </div>
+            <div class="credit-block">
+              <span class="credit-role">INTERFACE &amp; ART DIRECTION</span>
+              <strong>Mars Command HUD System</strong>
+              <p>Red-orange telemetry panels, vector SVGs &amp; responsive cockpit.</p>
+            </div>
+            <div class="credit-block">
+              <span class="credit-role">AUDIO SYNTHESIS</span>
+              <strong>Procedural Web Audio Engine</strong>
+              <p>Real-time motor hum, RCS thrusters, dust wind &amp; sonar pings.</p>
+            </div>
+            <div class="credit-block">
+              <span class="credit-role">TECHNOLOGY STACK</span>
+              <strong>HTML5 • CSS3 • Vanilla JS</strong>
+              <p>Zero backend dependencies • 100% local offline execution.</p>
+            </div>
+            <div class="credit-block thanks-block">
+              <span class="credit-role">THANK YOU FOR PLAYING</span>
+              <strong>SEE YOU ON OLYMPUS MONS</strong>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel-actions">
+          <button id="btn-credits-back" class="primary-btn menu-btn">← BACK TO MENU</button>
         </div>
       </div>
     </section>

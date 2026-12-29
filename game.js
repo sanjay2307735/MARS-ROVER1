@@ -132,18 +132,34 @@
   }
 
   function loadSave() {
+    const defaults = {
+      bestScore: 0,
+      bestDist: 0,
+      totalRelics: 0,
+      muted: false,
+      volume: 70,
+      difficulty: 'standard',
+      reducedStorms: false,
+      scanlines: true,
+    };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) return { bestScore: 0, bestDist: 0, totalRelics: 0, muted: false };
+      if (!raw) return defaults;
       const parsed = JSON.parse(raw);
+      const vol = parsed.volume === undefined ? 70 : clamp(Number(parsed.volume) || 0, 0, 100);
+      const diff = ['explorer', 'standard', 'hardcore'].includes(parsed.difficulty) ? parsed.difficulty : 'standard';
       return {
         bestScore: Number(parsed.bestScore) || 0,
         bestDist: Number(parsed.bestDist) || 0,
         totalRelics: Number(parsed.totalRelics) || 0,
         muted: Boolean(parsed.muted),
+        volume: vol,
+        difficulty: diff,
+        reducedStorms: Boolean(parsed.reducedStorms),
+        scanlines: parsed.scanlines === undefined ? true : Boolean(parsed.scanlines),
       };
     } catch (_) {
-      return { bestScore: 0, bestDist: 0, totalRelics: 0, muted: false };
+      return defaults;
     }
   }
 
@@ -157,11 +173,12 @@
 
   // ------------------------ Procedural Web Audio ------------------------
   class SoundEngine {
-    constructor(muted) {
+    constructor(muted, volumePct = 70) {
       this.ctx = null;
       this.master = null;
       this.noiseBuffer = null;
       this.muted = muted;
+      this.volume = clamp(volumePct / 100, 0, 1) * 0.6;
       this.motorOsc = null;
       this.motorGain = null;
       this.thrusterGain = null;
@@ -184,7 +201,7 @@
       try {
         this.ctx = new AudioCtx();
         this.master = this.ctx.createGain();
-        this.master.gain.value = this.muted ? 0 : 0.42;
+        this.master.gain.value = this.muted ? 0 : this.volume;
         this.master.connect(this.ctx.destination);
 
         // Shared white noise buffer
@@ -248,8 +265,19 @@
     setMuted(muted) {
       this.muted = muted;
       if (this.master && this.ctx) {
-        this.master.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+        this.master.gain.setTargetAtTime(muted ? 0 : this.volume, this.ctx.currentTime, 0.04);
       }
+    }
+
+    setVolume(volumePct) {
+      this.volume = clamp(volumePct / 100, 0, 1) * 0.6;
+      if (this.master && this.ctx && !this.muted) {
+        this.master.gain.setTargetAtTime(this.volume, this.ctx.currentTime, 0.04);
+      }
+    }
+
+    playHover() {
+      this.playTone(720, 820, 0.032, 'sine', 0.045);
     }
 
     updateContinuous(speedRatio, isBoosting, stormStrength, active) {
@@ -452,7 +480,7 @@
       this.canvas = document.getElementById('gameCanvas');
       this.ctx = this.canvas.getContext('2d');
       this.save = loadSave();
-      this.sound = new SoundEngine(this.save.muted);
+      this.sound = new SoundEngine(this.save.muted, this.save.volume);
 
       // UI References
       this.ui = {
@@ -514,7 +542,21 @@
         radarBlip: document.getElementById('radar-blip'),
         commsLog: document.getElementById('comms-log'),
         goStatusChip: document.getElementById('go-status-chip'),
+        menuHome: document.getElementById('menu-home'),
+        menuSettings: document.getElementById('menu-settings'),
+        menuCredits: document.getElementById('menu-credits'),
+        setAudioToggle: document.getElementById('set-audio-toggle'),
+        setVolumeSlider: document.getElementById('set-volume-slider'),
+        setVolumeVal: document.getElementById('set-volume-val'),
+        setStormsToggle: document.getElementById('set-storms-toggle'),
+        setScanlinesToggle: document.getElementById('set-scanlines-toggle'),
+        btnResetRecords: document.getElementById('btn-reset-records'),
       };
+
+      this.currentMenuView = 'home';
+      this.isLaunching = false;
+      this.resetConfirmTimer = null;
+      this.applySettingsUI();
 
       this.missionPanelOpen = window.innerWidth >= 1080;
       this.missionElapsed = 0;
@@ -662,6 +704,10 @@
         if ((code === 'KeyP' || code === 'Escape') && (this.state === 'playing' || this.state === 'paused')) {
           this.togglePause();
         }
+        if (code === 'Escape' && this.state === 'title' && this.currentMenuView !== 'home') {
+          this.sound.playClick();
+          this.switchMenuView('home');
+        }
         if (code === 'KeyR' && (this.state === 'playing' || this.state === 'paused' || this.state === 'gameover')) {
           this.startNewRun();
         }
@@ -672,8 +718,8 @@
           e.preventDefault();
           this.toggleMissionPanel();
         }
-        if (code === 'Enter' && this.state === 'title') {
-          this.startNewRun();
+        if (code === 'Enter' && this.state === 'title' && this.currentMenuView === 'home' && !this.isLaunching) {
+          this.launchFromMenu();
         }
         if (code === 'Enter' && this.state === 'sectorClear') {
           this.advanceNextSector();
@@ -705,7 +751,109 @@
       document.getElementById('btn-start').addEventListener('click', () => {
         this.sound.unlock();
         this.sound.playClick();
-        this.startNewRun();
+        this.launchFromMenu();
+      });
+
+      document.getElementById('btn-open-settings').addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.switchMenuView('settings');
+      });
+
+      document.getElementById('btn-open-credits').addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.switchMenuView('credits');
+      });
+
+      document.getElementById('btn-settings-back').addEventListener('click', () => {
+        this.sound.playClick();
+        this.switchMenuView('home');
+      });
+
+      document.getElementById('btn-credits-back').addEventListener('click', () => {
+        this.sound.playClick();
+        this.switchMenuView('home');
+      });
+
+      // Soft hover feedback on menu buttons
+      document.querySelectorAll('.menu-btn, .mode-btn, .seg-btn, .toggle-chip').forEach((btn) => {
+        btn.addEventListener('mouseenter', () => {
+          this.sound.playHover();
+        });
+      });
+
+      // Settings controls
+      this.ui.setAudioToggle.addEventListener('click', () => {
+        this.sound.unlock();
+        this.toggleMute();
+        this.applySettingsUI();
+      });
+
+      this.ui.setVolumeSlider.addEventListener('input', (e) => {
+        this.sound.unlock();
+        const val = Number(e.target.value);
+        this.save.volume = val;
+        if (val > 0 && this.save.muted) {
+          this.save.muted = false;
+          this.updateMuteIcon();
+        }
+        this.sound.setVolume(val);
+        this.ui.setVolumeVal.textContent = `${val}%`;
+        writeSave(this.save);
+        this.applySettingsUI();
+      });
+
+      document.querySelectorAll('.seg-btn[data-diff]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.sound.playClick();
+          this.save.difficulty = btn.dataset.diff;
+          writeSave(this.save);
+          this.applySettingsUI();
+        });
+      });
+
+      this.ui.setStormsToggle.addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.save.reducedStorms = !this.save.reducedStorms;
+        writeSave(this.save);
+        this.applySettingsUI();
+      });
+
+      this.ui.setScanlinesToggle.addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.save.scanlines = !this.save.scanlines;
+        writeSave(this.save);
+        this.applySettingsUI();
+      });
+
+      this.ui.btnResetRecords.addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        if (!this.ui.btnResetRecords.classList.contains('confirming')) {
+          this.ui.btnResetRecords.classList.add('confirming');
+          this.ui.btnResetRecords.textContent = 'CONFIRM?';
+          clearTimeout(this.resetConfirmTimer);
+          this.resetConfirmTimer = setTimeout(() => {
+            this.ui.btnResetRecords.classList.remove('confirming');
+            this.ui.btnResetRecords.textContent = 'RESET';
+          }, 3000);
+          return;
+        }
+        clearTimeout(this.resetConfirmTimer);
+        this.save.bestScore = 0;
+        this.save.bestDist = 0;
+        this.save.totalRelics = 0;
+        writeSave(this.save);
+        this.updateBestUI();
+        this.ui.btnResetRecords.classList.remove('confirming');
+        this.ui.btnResetRecords.textContent = 'CLEARED ✓';
+        setTimeout(() => {
+          this.ui.btnResetRecords.textContent = 'RESET';
+        }, 1600);
       });
 
       document.getElementById('btn-resume').addEventListener('click', () => {
@@ -826,6 +974,71 @@
     updateMuteIcon() {
       this.ui.muteBtn.textContent = this.save.muted ? '🔇' : '🔊';
       this.sound.setMuted(this.save.muted);
+      if (this.ui.setAudioToggle) {
+        this.ui.setAudioToggle.textContent = this.save.muted ? 'OFF' : 'ON';
+        this.ui.setAudioToggle.classList.toggle('on', !this.save.muted);
+      }
+    }
+
+    applySettingsUI() {
+      if (this.ui.setAudioToggle) {
+        this.ui.setAudioToggle.textContent = this.save.muted ? 'OFF' : 'ON';
+        this.ui.setAudioToggle.classList.toggle('on', !this.save.muted);
+      }
+      if (this.ui.setVolumeSlider) {
+        this.ui.setVolumeSlider.value = String(this.save.volume);
+        this.ui.setVolumeVal.textContent = `${this.save.volume}%`;
+      }
+      document.querySelectorAll('.seg-btn[data-diff]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.diff === this.save.difficulty);
+      });
+      if (this.ui.setStormsToggle) {
+        this.ui.setStormsToggle.textContent = this.save.reducedStorms ? 'REDUCED' : 'NORMAL';
+        this.ui.setStormsToggle.classList.toggle('on', !this.save.reducedStorms);
+      }
+      if (this.ui.setScanlinesToggle) {
+        this.ui.setScanlinesToggle.textContent = this.save.scanlines ? 'ON' : 'OFF';
+        this.ui.setScanlinesToggle.classList.toggle('on', this.save.scanlines);
+      }
+      document.body.classList.toggle('no-scanlines', !this.save.scanlines);
+    }
+
+    switchMenuView(target) {
+      const views = {
+        home: this.ui.menuHome,
+        settings: this.ui.menuSettings,
+        credits: this.ui.menuCredits,
+      };
+      if (!views[target] || target === this.currentMenuView) return;
+      const oldEl = views[this.currentMenuView];
+      const newEl = views[target];
+      this.currentMenuView = target;
+
+      // Reset inline reset-records confirmation when leaving settings
+      if (oldEl === this.ui.menuSettings && this.ui.btnResetRecords) {
+        this.ui.btnResetRecords.classList.remove('confirming');
+        this.ui.btnResetRecords.textContent = 'RESET';
+      }
+
+      oldEl.classList.remove('active');
+      oldEl.classList.add('exiting');
+      setTimeout(() => {
+        oldEl.classList.add('hidden');
+        oldEl.classList.remove('exiting');
+        newEl.classList.remove('hidden');
+        newEl.classList.add('active');
+      }, 210);
+    }
+
+    launchFromMenu() {
+      if (this.isLaunching) return;
+      this.isLaunching = true;
+      this.ui.screenStart.classList.add('launching');
+      setTimeout(() => {
+        this.ui.screenStart.classList.remove('launching');
+        this.isLaunching = false;
+        this.startNewRun();
+      }, 290);
     }
 
     toggleMute() {
@@ -962,6 +1175,13 @@
       this.ui.screenSector.classList.add('hidden');
       this.ui.screenGameover.classList.add('hidden');
       this.ui.screenStart.classList.remove('hidden');
+      this.currentMenuView = 'home';
+      this.ui.menuHome.classList.remove('hidden', 'exiting');
+      this.ui.menuHome.classList.add('active');
+      this.ui.menuSettings.classList.add('hidden');
+      this.ui.menuSettings.classList.remove('active', 'exiting');
+      this.ui.menuCredits.classList.add('hidden');
+      this.ui.menuCredits.classList.remove('active', 'exiting');
       this.updateBestUI();
       this.sound.updateContinuous(0, false, 0, false);
     }
@@ -1261,15 +1481,17 @@
 
     damageRover(amount, reason, knockX = 0, knockY = -120) {
       if (this.rover.invuln > 0 || this.state !== 'playing') return;
-      this.rover.hull = Math.max(0, this.rover.hull - amount);
+      const diffMult = this.save.difficulty === 'explorer' ? 0.65 : this.save.difficulty === 'hardcore' ? 1.45 : 1.0;
+      const finalDmg = amount * diffMult;
+      this.rover.hull = Math.max(0, this.rover.hull - finalDmg);
       this.rover.invuln = 0.75;
-      this.shake = Math.max(this.shake, Math.min(18, amount * 0.75));
+      this.shake = Math.max(this.shake, Math.min(18, finalDmg * 0.75));
       this.hitFlash = 0.38;
       this.rover.vx += knockX;
       this.rover.vy += knockY;
-      this.sound.playImpact(amount / 28);
+      this.sound.playImpact(finalDmg / 28);
       this.spawnBurst(this.rover.x, this.rover.y, '#ff9c66', 12, 210);
-      this.addFloatingText(this.rover.x, this.rover.y - 48, `-${Math.round(amount)} HULL`, '#ff7c7c', 15);
+      this.addFloatingText(this.rover.x, this.rover.y - 48, `-${Math.round(finalDmg)} HULL`, '#ff7c7c', 15);
 
       if (this.rover.hull <= 0) {
         this.endRun(reason);
@@ -1426,7 +1648,8 @@
       // Dynamic Dust Storms
       this.stormTimer -= dt;
       if (!this.stormActive && this.stormTimer <= 0) {
-        if (Math.random() < cfg.stormChance) {
+        const stormProb = cfg.stormChance * (this.save.reducedStorms ? 0.35 : 1.0);
+        if (Math.random() < stormProb) {
           this.stormActive = true;
           this.stormDuration = randRange(7.5, 11.5);
           this.showBanner('DUST STORM INCOMING — BRACE FOR WIND', 'warn', 3.0);
@@ -2752,14 +2975,16 @@
       }
 
       // Storm fog & high-speed wind streaks
-      if (this.stormStrength > 0.04) {
-        ctx.fillStyle = `rgba(176, 78, 42, ${this.stormStrength * 0.28})`;
+      const stormVis = this.stormStrength * (this.save.reducedStorms ? 0.45 : 1.0);
+      if (stormVis > 0.04) {
+        ctx.fillStyle = `rgba(176, 78, 42, ${stormVis * 0.28})`;
         ctx.fillRect(0, 0, w, h);
 
-        ctx.strokeStyle = `rgba(255, 200, 152, ${this.stormStrength * 0.26})`;
+        ctx.strokeStyle = `rgba(255, 200, 152, ${stormVis * 0.26})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
-        for (let i = 0; i < 16; i++) {
+        const streakCount = this.save.reducedStorms ? 8 : 16;
+        for (let i = 0; i < streakCount; i++) {
           const sx = ((this.time * 920 + i * 197) % (w + 260)) - 130;
           const sy = (i * 93) % h;
           ctx.moveTo(w - sx, sy);
