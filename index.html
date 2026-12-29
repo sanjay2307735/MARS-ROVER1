@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>ARES-7 — Mars Rover</title>
+  <link rel="icon" type="image/svg+xml" href="assets/images/favicon.svg" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="game-shell">
+    <canvas id="gameCanvas" aria-label="ARES-7 Mars Rover game canvas"></canvas>
+
+    <!-- In-Game Telemetry HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-left">
+        <div class="gauge" data-type="hull">
+          <img src="assets/images/icon-hull.svg" alt="" class="gauge-icon" />
+          <div class="gauge-body">
+            <div class="gauge-label">
+              <span>HULL</span>
+              <span id="hull-val">100%</span>
+            </div>
+            <div class="gauge-track"><div id="hull-bar" class="gauge-fill hull-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="gauge" data-type="battery">
+          <img src="assets/images/icon-battery.svg" alt="" class="gauge-icon" />
+          <div class="gauge-body">
+            <div class="gauge-label">
+              <span>BAT</span>
+              <span id="bat-val">100%</span>
+            </div>
+            <div class="gauge-track"><div id="bat-bar" class="gauge-fill bat-fill"></div></div>
+          </div>
+        </div>
+
+        <div class="gauge" data-type="boost">
+          <img src="assets/images/icon-boost.svg" alt="" class="gauge-icon" />
+          <div class="gauge-body">
+            <div class="gauge-label">
+              <span>RCS</span>
+              <span id="boost-val">100%</span>
+            </div>
+            <div class="gauge-track"><div id="boost-bar" class="gauge-fill boost-fill"></div></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="sector-pill">
+          <span id="sector-tag">SECTOR 1</span>
+          <span class="dot">•</span>
+          <span id="sector-name">JEZERO CRATER</span>
+        </div>
+        <div class="distance-wrap">
+          <div class="distance-track">
+            <div id="distance-fill" class="distance-fill"></div>
+            <div id="relay-markers" class="relay-markers"></div>
+            <div id="rover-dot" class="rover-dot"></div>
+          </div>
+          <div class="distance-readout">
+            <span id="dist-val">0m</span>
+            <span id="speed-val">0.0 m/s</span>
+            <span id="goal-val">/ 1500m</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="stat-cluster">
+          <div class="stat-chip score-chip">
+            <span class="stat-label">SCORE</span>
+            <span id="score-val" class="stat-num">0</span>
+          </div>
+          <div class="stat-chip crystal-chip">
+            <img src="assets/images/icon-crystal.svg" alt="" class="chip-icon" />
+            <span id="data-val" class="stat-num">0</span>
+          </div>
+          <div id="combo-badge" class="combo-badge hidden">x1</div>
+        </div>
+
+        <div class="hud-actions">
+          <button id="btn-scan-hud" class="icon-btn scan-btn" title="Scanner Pulse (F)" aria-label="Scanner Pulse">
+            <img src="assets/images/icon-radar.svg" alt="" />
+            <span id="scan-cd" class="scan-cd"></span>
+          </button>
+          <button id="btn-mute" class="icon-btn" title="Mute / Unmute (M)" aria-label="Toggle Sound">🔊</button>
+          <button id="btn-pause" class="icon-btn" title="Pause (P / Esc)" aria-label="Pause Game">❚❚</button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dynamic Status Banner (Storm / Flip / Low Battery) -->
+    <div id="alert-banner" class="alert-banner hidden" role="status"></div>
+
+    <!-- Start / Title Screen -->
+    <section id="screen-start" class="overlay">
+      <div class="panel start-panel">
+        <div class="badge-wrap">
+          <img src="assets/images/rover-badge.svg" alt="ARES-7 Mars Rover Mission Patch" class="mission-badge" />
+        </div>
+        <div class="eyebrow">SOL 412 • SURFACE EXPEDITION</div>
+        <h1 class="game-title">ARES-7</h1>
+        <p class="subtitle">Navigate canyons, boost over craters, survive Martian dust storms, and scan buried relics across three hostile sectors.</p>
+
+        <div class="mode-selector" role="radiogroup" aria-label="Game mode">
+          <button class="mode-btn active" data-mode="campaign" aria-checked="true">
+            <strong>MISSION SECTORS</strong>
+            <span>3 Sectors • 4.5 km</span>
+          </button>
+          <button class="mode-btn" data-mode="endless" aria-checked="false">
+            <strong>FREE TRAVERSE</strong>
+            <span>Endless Survival</span>
+          </button>
+        </div>
+
+        <div class="cta-row">
+          <button id="btn-start" class="primary-btn">
+            <span>DEPLOY ROVER</span>
+            <span class="btn-arrow">→</span>
+          </button>
+        </div>
+
+        <div class="best-strip">
+          <div><span class="best-label">BEST SCORE</span><strong id="start-best-score">0</strong></div>
+          <div class="divider"></div>
+          <div><span class="best-label">MAX DISTANCE</span><strong id="start-best-dist">0m</strong></div>
+          <div class="divider"></div>
+          <div><span class="best-label">RELICS</span><strong id="start-best-relics">0</strong></div>
+        </div>
+
+        <div class="controls-grid">
+          <div class="ctrl"><kbd>A / D</kbd> or <kbd>← / →</kbd><span>Drive / Pitch</span></div>
+          <div class="ctrl"><kbd>W / ↑ / Space</kbd><span>RCS Jump / Hover</span></div>
+          <div class="ctrl"><kbd>F</kbd><span>Scanner Pulse</span></div>
+          <div class="ctrl"><kbd>P</kbd> / <kbd>R</kbd> / <kbd>M</kbd><span>Pause / Retry / Mute</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="screen-pause" class="overlay hidden">
+      <div class="panel compact-panel">
+        <div class="eyebrow">TELEMETRY STANDBY</div>
+        <h2>PAUSED</h2>
+        <div class="panel-actions">
+          <button id="btn-resume" class="primary-btn">RESUME</button>
+          <button id="btn-restart-pause" class="secondary-btn">RESTART</button>
+          <button id="btn-menu-pause" class="ghost-btn">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sector Clear Overlay -->
+    <section id="screen-sector" class="overlay hidden">
+      <div class="panel compact-panel">
+        <div class="eyebrow success-text">CHECKPOINT UPLINK COMPLETE</div>
+        <h2 id="sector-clear-title">SECTOR 1 CLEARED</h2>
+        <p id="sector-clear-desc" class="subtitle"></p>
+        <div class="summary-grid">
+          <div class="sum-card"><span>SCORE</span><strong id="sc-score">0</strong></div>
+          <div class="sum-card"><span>SAMPLES</span><strong id="sc-data">0</strong></div>
+          <div class="sum-card"><span>RELICS</span><strong id="sc-relics">0</strong></div>
+          <div class="sum-card"><span>HULL</span><strong id="sc-hull">100%</strong></div>
+        </div>
+        <div class="panel-actions">
+          <button id="btn-next-sector" class="primary-btn">NEXT SECTOR →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over / Victory Overlay -->
+    <section id="screen-gameover" class="overlay hidden">
+      <div class="panel compact-panel">
+        <div id="go-eyebrow" class="eyebrow danger-text">SIGNAL LOST</div>
+        <h2 id="go-title">MISSION ENDED</h2>
+        <p id="go-reason" class="subtitle">Hull integrity compromised during rough landing.</p>
+        <div id="go-new-record" class="record-banner hidden">★ NEW PERSONAL RECORD ★</div>
+        <div class="summary-grid">
+          <div class="sum-card"><span>SCORE</span><strong id="go-score">0</strong></div>
+          <div class="sum-card"><span>DISTANCE</span><strong id="go-dist">0m</strong></div>
+          <div class="sum-card"><span>SAMPLES</span><strong id="go-data">0</strong></div>
+          <div class="sum-card"><span>RELICS</span><strong id="go-relics">0</strong></div>
+        </div>
+        <div class="panel-actions">
+          <button id="btn-retry" class="primary-btn">REDEPLOY (R)</button>
+          <button id="btn-menu-go" class="ghost-btn">MAIN MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Touch / On-Screen Controls -->
+    <div id="touch-controls" class="touch-controls hidden" aria-label="Touch controls">
+      <div class="touch-group">
+        <button id="tc-left" class="touch-btn" aria-label="Reverse / Tilt Left">◀</button>
+        <button id="tc-right" class="touch-btn" aria-label="Drive / Tilt Right">▶</button>
+      </div>
+      <div class="touch-group">
+        <button id="tc-scan" class="touch-btn touch-scan" aria-label="Scanner Pulse">
+          <img src="assets/images/icon-radar.svg" alt="" />
+        </button>
+        <button id="tc-boost" class="touch-btn touch-boost" aria-label="RCS Thruster Boost">▲ RCS</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="game.js"></script>
+</body>
+</html>

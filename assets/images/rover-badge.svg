@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180" fill="none">
+  <defs>
+    <radialGradient id="skyGlow" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#ffaa6b" stop-opacity="0.95"/>
+      <stop offset="55%" stop-color="#b84426" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#1b0e1e"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffd28a"/>
+      <stop offset="50%" stop-color="#e86f3a"/>
+      <stop offset="100%" stop-color="#7ef9ff"/>
+    </linearGradient>
+    <linearGradient id="dune1" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#9e371f"/>
+      <stop offset="100%" stop-color="#401312"/>
+    </linearGradient>
+    <clipPath id="badgeClip">
+      <circle cx="90" cy="90" r="76"/>
+    </clipPath>
+  </defs>
+  <!-- Outer Patch Ring -->
+  <circle cx="90" cy="90" r="85" fill="#100b14" stroke="url(#ring)" stroke-width="5"/>
+  <circle cx="90" cy="90" r="79" fill="none" stroke="#ffd28a" stroke-opacity="0.35" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <g clip-path="url(#badgeClip)">
+    <rect x="10" y="10" width="160" height="160" fill="url(#skyGlow)"/>
+    <!-- Stars & Phobos -->
+    <circle cx="48" cy="40" r="1.5" fill="#fff"/>
+    <circle cx="72" cy="28" r="1" fill="#fff" opacity="0.8"/>
+    <circle cx="122" cy="34" r="1.4" fill="#fff"/>
+    <circle cx="140" cy="52" r="1.2" fill="#ffe8c2"/>
+    <circle cx="60" cy="54" r="10" fill="#ffd8b5" opacity="0.9"/>
+    <circle cx="57" cy="52" r="2.2" fill="#d99f77" opacity="0.7"/>
+    <circle cx="63" cy="58" r="1.5" fill="#d99f77" opacity="0.7"/>
+    <!-- Distant Mesa -->
+    <path d="M10 108 L45 84 L74 84 L96 100 L122 86 L152 86 L172 108 Z" fill="#6b221a" opacity="0.85"/>
+    <!-- Foreground Dune -->
+    <path d="M10 120 Q55 102 100 116 T172 110 L172 172 L10 172 Z" fill="url(#dune1)"/>
+    <!-- Stylized Rover -->
+    <g transform="translate(46, 77)">
+      <!-- Antenna -->
+      <line x1="12" y1="15" x2="8" y2="2" stroke="#dce6f2" stroke-width="2.2" stroke-linecap="round"/>
+      <circle cx="8" cy="2" r="2.2" fill="#7ef9ff"/>
+      <!-- Mast Head -->
+      <rect x="57" y="4" width="6" height="24" rx="2" fill="#e6edf5"/>
+      <rect x="51" y="-2" width="22" height="11" rx="3" fill="#f4f8fc"/>
+      <circle cx="66" cy="3.5" r="3.4" fill="#2bd9ff"/>
+      <circle cx="67.2" cy="2.3" r="1.1" fill="#ffffff"/>
+      <!-- Body -->
+      <rect x="10" y="20" width="54" height="16" rx="4" fill="#e4ecf5"/>
+      <rect x="14" y="24" width="46" height="5" rx="1.5" fill="#f07f47"/>
+      <rect x="18" y="31" width="14" height="2.5" rx="1" fill="#1e293b"/>
+      <rect x="38" y="31" width="18" height="2.5" rx="1" fill="#2bd9ff"/>
+      <!-- Suspension -->
+      <path d="M18 35 L10 47 M37 35 L37 47 M56 35 L66 47" stroke="#b3c4d6" stroke-width="3.2" stroke-linecap="round"/>
+      <path d="M10 47 L37 42 L66 47" stroke="#7d90a6" stroke-width="2.2" fill="none"/>
+      <!-- Wheels -->
+      <circle cx="10" cy="48" r="9.5" fill="#1f252e" stroke="#dbe5f0" stroke-width="2.5"/>
+      <circle cx="37" cy="48" r="9.5" fill="#1f252e" stroke="#dbe5f0" stroke-width="2.5"/>
+      <circle cx="66" cy="48" r="9.5" fill="#1f252e" stroke="#dbe5f0" stroke-width="2.5"/>
+      <circle cx="10" cy="48" r="3.2" fill="#f07f47"/>
+      <circle cx="37" cy="48" r="3.2" fill="#f07f47"/>
+      <circle cx="66" cy="48" r="3.2" fill="#f07f47"/>
+    </g>
+    <!-- Arc label -->
+    <text x="90" y="152" text-anchor="middle" font-family="Segoe UI, Arial, sans-serif" font-weight="800" font-size="13" letter-spacing="3.5" fill="#ffe6c7">ARES-7</text>
+  </g>
+</svg>

@@ -1,0 +1,2571 @@
+/* ==========================================================================
+   ARES-7 — Mars Rover (HTML5 Canvas Game)
+   Zero external dependencies • 100% offline local play
+   ========================================================================== */
+
+(function () {
+  'use strict';
+
+  // ----------------------------- Constants -----------------------------
+  const PPM = 18; // Pixels per meter
+  const SECTOR_LENGTH_M = 1500;
+  const SECTOR_LENGTH_PX = SECTOR_LENGTH_M * PPM;
+  const RELAY_INTERVAL_M = 500;
+  const GRAVITY = 520;
+  const MAX_DT = 0.05;
+  const STORAGE_KEY = 'ares7_mars_rover_save_v1';
+
+  const SECTORS = [
+    {
+      index: 0,
+      tag: 'SECTOR 1',
+      name: 'JEZERO CRATER',
+      desc: 'Ancient lakebed cleared. Steep canyon walls detected ahead in Valles Marineris.',
+      skyTop: '#191326',
+      skyMid: '#7d3a2c',
+      skyHorizon: '#e59254',
+      hazeColor: 'rgba(240, 152, 92, 0.24)',
+      farMountain: '#522526',
+      midMountain: '#7d3324',
+      nearMountain: '#a14325',
+      terrainTop: '#d46b38',
+      terrainMid: '#8f3920',
+      terrainDeep: '#3d1512',
+      strata: 'rgba(255, 194, 140, 0.14)',
+      amplitude: 1.0,
+      roughness: 1.0,
+      stormChance: 0.22,
+      meteorRate: 0,
+      dustDevilRate: 0.0,
+      geyserRate: 0.0,
+      rockDensity: 0.72,
+    },
+    {
+      index: 1,
+      tag: 'SECTOR 2',
+      name: 'VALLES MARINERIS',
+      desc: 'Canyon crossing confirmed. Prepare for dusk storms and volcanic vents on Olympus Mons.',
+      skyTop: '#1a0c1b',
+      skyMid: '#682124',
+      skyHorizon: '#cf643c',
+      hazeColor: 'rgba(218, 102, 62, 0.28)',
+      farMountain: '#3d1820',
+      midMountain: '#632220',
+      nearMountain: '#8a2e22',
+      terrainTop: '#bd4c2c',
+      terrainMid: '#732419',
+      terrainDeep: '#2e0d0f',
+      strata: 'rgba(255, 150, 110, 0.12)',
+      amplitude: 1.32,
+      roughness: 1.25,
+      stormChance: 0.45,
+      meteorRate: 0.28,
+      dustDevilRate: 0.45,
+      geyserRate: 0.0,
+      rockDensity: 1.0,
+    },
+    {
+      index: 2,
+      tag: 'SECTOR 3',
+      name: 'OLYMPUS MONS RIDGE',
+      desc: 'High-altitude summit uplink transmitted! All mission objectives achieved.',
+      skyTop: '#0d0c24',
+      skyMid: '#3c2142',
+      skyHorizon: '#b9553e',
+      hazeColor: 'rgba(182, 92, 98, 0.28)',
+      farMountain: '#241530',
+      midMountain: '#431d2f',
+      nearMountain: '#69262a',
+      terrainTop: '#9c4330',
+      terrainMid: '#591e1c',
+      terrainDeep: '#210b12',
+      strata: 'rgba(220, 165, 255, 0.10)',
+      amplitude: 1.56,
+      roughness: 1.48,
+      stormChance: 0.65,
+      meteorRate: 0.52,
+      dustDevilRate: 0.55,
+      geyserRate: 0.55,
+      rockDensity: 1.18,
+    },
+  ];
+
+  // ----------------------------- Utilities -----------------------------
+  function clamp(v, min, max) {
+    return v < min ? min : v > max ? max : v;
+  }
+
+  function lerp(a, b, t) {
+    return a + (b - a) * t;
+  }
+
+  function wrapAngle(a) {
+    while (a > Math.PI) a -= Math.PI * 2;
+    while (a < -Math.PI) a += Math.PI * 2;
+    return a;
+  }
+
+  function randRange(min, max) {
+    return min + Math.random() * (max - min);
+  }
+
+  function hash1(n) {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  }
+
+  function smoothstep(edge0, edge1, x) {
+    const t = clamp((x - edge0) / (edge1 - edge0), 0, 1);
+    return t * t * (3 - 2 * t);
+  }
+
+  function loadSave() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { bestScore: 0, bestDist: 0, totalRelics: 0, muted: false };
+      const parsed = JSON.parse(raw);
+      return {
+        bestScore: Number(parsed.bestScore) || 0,
+        bestDist: Number(parsed.bestDist) || 0,
+        totalRelics: Number(parsed.totalRelics) || 0,
+        muted: Boolean(parsed.muted),
+      };
+    } catch (_) {
+      return { bestScore: 0, bestDist: 0, totalRelics: 0, muted: false };
+    }
+  }
+
+  function writeSave(data) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch (_) {
+      // Ignore storage quota errors in private mode
+    }
+  }
+
+  // ------------------------ Procedural Web Audio ------------------------
+  class SoundEngine {
+    constructor(muted) {
+      this.ctx = null;
+      this.master = null;
+      this.noiseBuffer = null;
+      this.muted = muted;
+      this.motorOsc = null;
+      this.motorGain = null;
+      this.thrusterGain = null;
+      this.thrusterFilter = null;
+      this.windGain = null;
+      this.windFilter = null;
+      this.unlocked = false;
+    }
+
+    unlock() {
+      if (this.unlocked) {
+        if (this.ctx && this.ctx.state === 'suspended') {
+          this.ctx.resume().catch(() => {});
+        }
+        return;
+      }
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+
+      try {
+        this.ctx = new AudioCtx();
+        this.master = this.ctx.createGain();
+        this.master.gain.value = this.muted ? 0 : 0.42;
+        this.master.connect(this.ctx.destination);
+
+        // Shared white noise buffer
+        const len = this.ctx.sampleRate * 2;
+        this.noiseBuffer = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const data = this.noiseBuffer.getChannelData(0);
+        for (let i = 0; i < len; i++) {
+          data[i] = Math.random() * 2 - 1;
+        }
+
+        // Electric rover motor hum
+        this.motorOsc = this.ctx.createOscillator();
+        this.motorOsc.type = 'sawtooth';
+        this.motorOsc.frequency.value = 55;
+        const motorFilter = this.ctx.createBiquadFilter();
+        motorFilter.type = 'lowpass';
+        motorFilter.frequency.value = 210;
+        this.motorGain = this.ctx.createGain();
+        this.motorGain.gain.value = 0;
+        this.motorOsc.connect(motorFilter);
+        motorFilter.connect(this.motorGain);
+        this.motorGain.connect(this.master);
+        this.motorOsc.start();
+
+        // RCS Thruster hiss
+        const thrustSrc = this.ctx.createBufferSource();
+        thrustSrc.buffer = this.noiseBuffer;
+        thrustSrc.loop = true;
+        this.thrusterFilter = this.ctx.createBiquadFilter();
+        this.thrusterFilter.type = 'bandpass';
+        this.thrusterFilter.frequency.value = 460;
+        this.thrusterFilter.Q.value = 0.7;
+        this.thrusterGain = this.ctx.createGain();
+        this.thrusterGain.gain.value = 0;
+        thrustSrc.connect(this.thrusterFilter);
+        this.thrusterFilter.connect(this.thrusterGain);
+        this.thrusterGain.connect(this.master);
+        thrustSrc.start();
+
+        // Martian wind bed
+        const windSrc = this.ctx.createBufferSource();
+        windSrc.buffer = this.noiseBuffer;
+        windSrc.loop = true;
+        this.windFilter = this.ctx.createBiquadFilter();
+        this.windFilter.type = 'bandpass';
+        this.windFilter.frequency.value = 180;
+        this.windFilter.Q.value = 1.6;
+        this.windGain = this.ctx.createGain();
+        this.windGain.gain.value = 0.03;
+        windSrc.connect(this.windFilter);
+        this.windFilter.connect(this.windGain);
+        this.windGain.connect(this.master);
+        windSrc.start();
+
+        this.unlocked = true;
+      } catch (_) {
+        // Web Audio unavailable
+      }
+    }
+
+    setMuted(muted) {
+      this.muted = muted;
+      if (this.master && this.ctx) {
+        this.master.gain.setTargetAtTime(muted ? 0 : 0.42, this.ctx.currentTime, 0.04);
+      }
+    }
+
+    updateContinuous(speedRatio, isBoosting, stormStrength, active) {
+      if (!this.unlocked || !this.ctx) return;
+      const now = this.ctx.currentTime;
+      const targetMotor = active ? clamp(speedRatio * 0.14, 0, 0.14) : 0;
+      this.motorGain.gain.setTargetAtTime(targetMotor, now, 0.06);
+      this.motorOsc.frequency.setTargetAtTime(52 + speedRatio * 125, now, 0.06);
+
+      const targetThrust = active && isBoosting ? 0.34 : 0;
+      this.thrusterGain.gain.setTargetAtTime(targetThrust, now, 0.04);
+      this.thrusterFilter.frequency.setTargetAtTime(isBoosting ? 620 + Math.random() * 140 : 400, now, 0.05);
+
+      const targetWind = active ? 0.035 + stormStrength * 0.22 : 0.045;
+      this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
+      this.windFilter.frequency.setTargetAtTime(160 + stormStrength * 340, now, 0.3);
+    }
+
+    playTone(freq, endFreq, duration, type = 'sine', gainVal = 0.22, delay = 0) {
+      if (!this.unlocked || !this.ctx || this.muted) return;
+      const now = this.ctx.currentTime + delay;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + duration);
+      g.gain.setValueAtTime(0.0001, now);
+      g.gain.linearRampToValueAtTime(gainVal, now + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      osc.connect(g);
+      g.connect(this.master);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    }
+
+    playNoiseBurst(duration, freq, gainVal = 0.24) {
+      if (!this.unlocked || !this.ctx || this.muted || !this.noiseBuffer) return;
+      const now = this.ctx.currentTime;
+      const src = this.ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const filter = this.ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.setValueAtTime(freq, now);
+      filter.frequency.exponentialRampToValueAtTime(75, now + duration);
+      const g = this.ctx.createGain();
+      g.gain.setValueAtTime(gainVal, now);
+      g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      src.connect(filter);
+      filter.connect(g);
+      g.connect(this.master);
+      src.start(now);
+      src.stop(now + duration + 0.02);
+    }
+
+    playPickup(tier = 1, combo = 1) {
+      const pitchBoost = Math.pow(1.06, clamp(combo - 1, 0, 10));
+      const base = tier === 3 ? 660 : tier === 2 ? 540 : 440;
+      this.playTone(base * pitchBoost, base * 1.48 * pitchBoost, 0.14, 'triangle', 0.2);
+      this.playTone(base * 1.5 * pitchBoost, base * 2.0 * pitchBoost, 0.2, 'sine', 0.16, 0.055);
+    }
+
+    playBattery() {
+      this.playTone(340, 620, 0.16, 'sine', 0.18);
+      this.playTone(510, 880, 0.22, 'triangle', 0.16, 0.08);
+    }
+
+    playRepair() {
+      this.playTone(392, 523, 0.12, 'triangle', 0.18);
+      this.playTone(523, 659, 0.16, 'triangle', 0.18, 0.09);
+      this.playTone(659, 784, 0.24, 'sine', 0.16, 0.18);
+    }
+
+    playScan() {
+      this.playTone(980, 260, 0.55, 'sine', 0.18);
+      this.playTone(620, 1280, 0.35, 'triangle', 0.08, 0.04);
+    }
+
+    playRelic() {
+      const notes = [523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => {
+        this.playTone(n, n * 1.02, 0.32, 'triangle', 0.17, i * 0.07);
+      });
+    }
+
+    playImpact(intensity = 0.6) {
+      const k = clamp(intensity, 0.2, 1.0);
+      this.playNoiseBurst(0.22 * k + 0.08, 320 + 480 * k, 0.36 * k);
+      this.playTone(130 * k + 40, 38, 0.22, 'sawtooth', 0.22 * k);
+    }
+
+    playStunt() {
+      this.playTone(587, 880, 0.18, 'triangle', 0.18);
+      this.playTone(880, 1174, 0.24, 'sine', 0.16, 0.08);
+    }
+
+    playCheckpoint() {
+      const notes = [440, 554.37, 659.25, 880];
+      notes.forEach((n, i) => {
+        this.playTone(n, n, 0.26, 'sine', 0.17, i * 0.085);
+      });
+    }
+
+    playSectorClear() {
+      const notes = [392, 523.25, 659.25, 783.99, 1046.5];
+      notes.forEach((n, i) => {
+        this.playTone(n, n * 1.01, 0.42, 'triangle', 0.2, i * 0.09);
+      });
+    }
+
+    playGameOver() {
+      this.playTone(260, 175, 0.32, 'sawtooth', 0.16);
+      this.playTone(175, 92, 0.52, 'sawtooth', 0.18, 0.16);
+    }
+
+    playClick() {
+      this.playTone(520, 660, 0.06, 'sine', 0.1);
+    }
+  }
+
+  // ------------------------- Terrain Generator -------------------------
+  class MarsTerrain {
+    constructor(seed = 1) {
+      this.seed = seed;
+    }
+
+    getSectorConfigForX(x) {
+      const sectorNum = Math.max(0, Math.floor(x / SECTOR_LENGTH_PX));
+      return SECTORS[sectorNum % SECTORS.length];
+    }
+
+    // Smooth height profile (higher value = lower on screen because +Y is down)
+    getHeight(x) {
+      if (x < 0) return 420;
+
+      const s = this.seed * 0.71;
+      const distInSector = x % SECTOR_LENGTH_PX;
+      const sectorNum = Math.floor(x / SECTOR_LENGTH_PX);
+      const baseCfg = SECTORS[sectorNum % SECTORS.length];
+      const endlessScale = sectorNum >= 3 ? 1 + (sectorNum - 2) * 0.1 : 1;
+
+      const amp = baseCfg.amplitude * endlessScale;
+      const rough = baseCfg.roughness;
+
+      // Gently flatten start area, relay pads, and sector gates
+      let flatMask = smoothstep(140, 620, x);
+      const distToRelay = Math.abs((x / PPM) % RELAY_INTERVAL_M);
+      const relayFlat = Math.min(distToRelay, RELAY_INTERVAL_M - distToRelay);
+      if (x > 250 && relayFlat < 28) {
+        flatMask *= smoothstep(9, 28, relayFlat);
+      }
+      if (distInSector < 320 || distInSector > SECTOR_LENGTH_PX - 320) {
+        const edgeDist = Math.min(distInSector, SECTOR_LENGTH_PX - distInSector);
+        flatMask *= smoothstep(80, 320, edgeDist);
+      }
+
+      // Layered sinusoidal dunes + gentle canyon swells
+      const h1 = Math.sin(x * 0.0017 + s) * 92;
+      const h2 = Math.sin(x * 0.0041 + s * 1.9 + 1.4) * 52 * amp;
+      const h3 = Math.cos(x * 0.0092 * rough + s * 2.7) * 26 * amp;
+      const h4 = Math.sin(x * 0.0205 * rough + s * 0.8 + 4.1) * 9 * amp;
+
+      // Periodic smooth crater bowls
+      const craterPeriod = 1480;
+      const cell = Math.floor(x / craterPeriod);
+      const craterSeed = hash1(cell + this.seed * 13.3);
+      let craterOffset = 0;
+      if (craterSeed > 0.42 && x > 700) {
+        const local = x - cell * craterPeriod - (340 + craterSeed * 680);
+        const radius = 120 + craterSeed * 115;
+        const norm = local / radius;
+        if (Math.abs(norm) < 1.35) {
+          const bowl = Math.max(0, 1 - norm * norm);
+          const rim = Math.exp(-Math.pow((Math.abs(norm) - 1.0) / 0.19, 2));
+          craterOffset = bowl * 54 * amp - rim * 18 * amp;
+        }
+      }
+
+      // Slight overall rolling descent/ascent per sector for drama
+      const trend = Math.sin(x * 0.00055 + s) * 58;
+
+      return 435 + (h1 + h2 + h3 + h4 + craterOffset + trend) * flatMask;
+    }
+
+    getSlope(x) {
+      const dx = 8;
+      const y1 = this.getHeight(x - dx);
+      const y2 = this.getHeight(x + dx);
+      return Math.atan2(y2 - y1, dx * 2);
+    }
+
+    getNormal(x) {
+      const slope = this.getSlope(x);
+      return { x: Math.sin(slope), y: -Math.cos(slope) };
+    }
+  }
+
+  // ---------------------------- Main Game ----------------------------
+  class MarsRoverGame {
+    constructor() {
+      this.canvas = document.getElementById('gameCanvas');
+      this.ctx = this.canvas.getContext('2d');
+      this.save = loadSave();
+      this.sound = new SoundEngine(this.save.muted);
+
+      // UI References
+      this.ui = {
+        hud: document.getElementById('hud'),
+        hullBar: document.getElementById('hull-bar'),
+        hullVal: document.getElementById('hull-val'),
+        batBar: document.getElementById('bat-bar'),
+        batVal: document.getElementById('bat-val'),
+        boostBar: document.getElementById('boost-bar'),
+        boostVal: document.getElementById('boost-val'),
+        hullGauge: document.querySelector('.gauge[data-type="hull"]'),
+        batGauge: document.querySelector('.gauge[data-type="battery"]'),
+        sectorTag: document.getElementById('sector-tag'),
+        sectorName: document.getElementById('sector-name'),
+        distFill: document.getElementById('distance-fill'),
+        relayMarkers: document.getElementById('relay-markers'),
+        roverDot: document.getElementById('rover-dot'),
+        distVal: document.getElementById('dist-val'),
+        speedVal: document.getElementById('speed-val'),
+        goalVal: document.getElementById('goal-val'),
+        scoreVal: document.getElementById('score-val'),
+        dataVal: document.getElementById('data-val'),
+        comboBadge: document.getElementById('combo-badge'),
+        scanBtnHud: document.getElementById('btn-scan-hud'),
+        scanCd: document.getElementById('scan-cd'),
+        muteBtn: document.getElementById('btn-mute'),
+        pauseBtn: document.getElementById('btn-pause'),
+        alertBanner: document.getElementById('alert-banner'),
+        screenStart: document.getElementById('screen-start'),
+        screenPause: document.getElementById('screen-pause'),
+        screenSector: document.getElementById('screen-sector'),
+        screenGameover: document.getElementById('screen-gameover'),
+        touchControls: document.getElementById('touch-controls'),
+        bestScore: document.getElementById('start-best-score'),
+        bestDist: document.getElementById('start-best-dist'),
+        bestRelics: document.getElementById('start-best-relics'),
+      };
+
+      // Game State
+      this.mode = 'campaign'; // 'campaign' | 'endless'
+      this.state = 'title';   // 'title' | 'playing' | 'paused' | 'sectorClear' | 'gameover'
+      this.width = window.innerWidth;
+      this.height = window.innerHeight;
+      this.dpr = 1;
+      this.time = 0;
+      this.shake = 0;
+      this.hitFlash = 0;
+
+      // Input state
+      this.keys = {
+        left: false,
+        right: false,
+        boost: false,
+      };
+      this.boostJustPressed = false;
+      this.wasBoostDown = false;
+
+      // World
+      this.terrain = new MarsTerrain(1);
+      this.stars = [];
+      this.ambientDust = [];
+      this.particles = [];
+      this.floatingTexts = [];
+      this.scanWaves = [];
+      this.collectibles = [];
+      this.obstacles = [];
+      this.relays = [];
+      this.sunZones = [];
+      this.dustDevils = [];
+      this.geysers = [];
+      this.meteors = [];
+      this.bgPebbles = [];
+      this.generatedUpTo = 0;
+
+      // Atmosphere
+      this.stormTimer = 18;
+      this.stormActive = false;
+      this.stormDuration = 0;
+      this.stormStrength = 0;
+      this.bannerMsg = '';
+      this.bannerKind = 'warn';
+      this.bannerTimer = 0;
+
+      // Progression
+      this.currentSector = 0;
+      this.score = 0;
+      this.dataCount = 0;
+      this.relicCount = 0;
+      this.maxDistM = 0;
+      this.combo = 1;
+      this.comboTimer = 0;
+      this.scanCooldown = 0;
+      this.meteorSpawnTimer = 2.4;
+
+      // Rover
+      this.rover = this.createRover(120);
+      this.camera = { x: 0, y: 0, lookAhead: 190 };
+
+      this.initBackgroundDecor();
+      this.bindEvents();
+      this.resize();
+      this.updateBestUI();
+      this.updateMuteIcon();
+      this.resetWorld(false);
+
+      this.lastFrame = performance.now();
+      requestAnimationFrame((t) => this.loop(t));
+    }
+
+    createRover(startX) {
+      const groundY = this.terrain.getHeight(startX);
+      return {
+        x: startX,
+        y: groundY - 26,
+        vx: 0,
+        vy: 0,
+        angle: this.terrain.getSlope(startX),
+        angVel: 0,
+        wheelRot: 0,
+        grounded: true,
+        airTime: 0,
+        flipAccum: 0,
+        flipTimer: 0,
+        invuln: 0,
+        hull: 100,
+        battery: 100,
+        boost: 100,
+        mastAngle: 0,
+        wheelBounce: [0, 0, 0],
+        thrusterPower: 0,
+        inSunlight: false,
+      };
+    }
+
+    initBackgroundDecor() {
+      this.stars = [];
+      for (let i = 0; i < 110; i++) {
+        this.stars.push({
+          x: Math.random(),
+          y: Math.random() * 0.62,
+          r: randRange(0.7, 2.0),
+          twinkle: Math.random() * Math.PI * 2,
+          alpha: randRange(0.35, 0.95),
+        });
+      }
+
+      this.ambientDust = [];
+      for (let i = 0; i < 55; i++) {
+        this.ambientDust.push({
+          x: Math.random(),
+          y: Math.random(),
+          r: randRange(0.8, 2.8),
+          speed: randRange(0.03, 0.14),
+          alpha: randRange(0.18, 0.55),
+        });
+      }
+    }
+
+    bindEvents() {
+      window.addEventListener('resize', () => this.resize());
+
+      window.addEventListener('keydown', (e) => {
+        const code = e.code;
+        if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) {
+          e.preventDefault();
+        }
+        this.sound.unlock();
+
+        if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = true;
+        if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = true;
+        if (code === 'KeyW' || code === 'ArrowUp' || code === 'Space') this.keys.boost = true;
+
+        if (code === 'KeyF' && this.state === 'playing') {
+          this.triggerScan();
+        }
+        if ((code === 'KeyP' || code === 'Escape') && (this.state === 'playing' || this.state === 'paused')) {
+          this.togglePause();
+        }
+        if (code === 'KeyR' && (this.state === 'playing' || this.state === 'paused' || this.state === 'gameover')) {
+          this.startNewRun();
+        }
+        if (code === 'KeyM') {
+          this.toggleMute();
+        }
+        if (code === 'Enter' && this.state === 'title') {
+          this.startNewRun();
+        }
+        if (code === 'Enter' && this.state === 'sectorClear') {
+          this.advanceNextSector();
+        }
+      });
+
+      window.addEventListener('keyup', (e) => {
+        const code = e.code;
+        if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = false;
+        if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = false;
+        if (code === 'KeyW' || code === 'ArrowUp' || code === 'Space') this.keys.boost = false;
+      });
+
+      // Mode buttons
+      document.querySelectorAll('.mode-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.sound.unlock();
+          this.sound.playClick();
+          document.querySelectorAll('.mode-btn').forEach((b) => {
+            b.classList.remove('active');
+            b.setAttribute('aria-checked', 'false');
+          });
+          btn.classList.add('active');
+          btn.setAttribute('aria-checked', 'true');
+          this.mode = btn.dataset.mode;
+        });
+      });
+
+      document.getElementById('btn-start').addEventListener('click', () => {
+        this.sound.unlock();
+        this.sound.playClick();
+        this.startNewRun();
+      });
+
+      document.getElementById('btn-resume').addEventListener('click', () => {
+        this.sound.playClick();
+        this.togglePause();
+      });
+
+      document.getElementById('btn-restart-pause').addEventListener('click', () => {
+        this.sound.playClick();
+        this.startNewRun();
+      });
+
+      document.getElementById('btn-menu-pause').addEventListener('click', () => {
+        this.sound.playClick();
+        this.returnToTitle();
+      });
+
+      document.getElementById('btn-next-sector').addEventListener('click', () => {
+        this.sound.playClick();
+        this.advanceNextSector();
+      });
+
+      document.getElementById('btn-retry').addEventListener('click', () => {
+        this.sound.playClick();
+        this.startNewRun();
+      });
+
+      document.getElementById('btn-menu-go').addEventListener('click', () => {
+        this.sound.playClick();
+        this.returnToTitle();
+      });
+
+      this.ui.pauseBtn.addEventListener('click', () => {
+        this.sound.playClick();
+        this.togglePause();
+      });
+
+      this.ui.muteBtn.addEventListener('click', () => {
+        this.sound.unlock();
+        this.toggleMute();
+      });
+
+      this.ui.scanBtnHud.addEventListener('click', () => {
+        this.sound.unlock();
+        if (this.state === 'playing') this.triggerScan();
+      });
+
+      // Touch buttons
+      this.bindHoldButton('tc-left', 'left');
+      this.bindHoldButton('tc-right', 'right');
+      this.bindHoldButton('tc-boost', 'boost');
+
+      const tcScan = document.getElementById('tc-scan');
+      tcScan.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        tcScan.classList.add('pressed');
+        if (this.state === 'playing') this.triggerScan();
+      });
+      tcScan.addEventListener('pointerup', () => tcScan.classList.remove('pressed'));
+      tcScan.addEventListener('pointercancel', () => tcScan.classList.remove('pressed'));
+
+      // Detect touch device once
+      window.addEventListener('touchstart', () => {
+        if (this.state === 'playing') {
+          this.ui.touchControls.classList.add('active-touch');
+          this.ui.touchControls.classList.remove('hidden');
+        }
+      }, { once: true, passive: true });
+    }
+
+    bindHoldButton(id, keyName) {
+      const btn = document.getElementById(id);
+      if (!btn) return;
+      const press = (e) => {
+        e.preventDefault();
+        this.sound.unlock();
+        this.keys[keyName] = true;
+        btn.classList.add('pressed');
+      };
+      const release = (e) => {
+        e.preventDefault();
+        this.keys[keyName] = false;
+        btn.classList.remove('pressed');
+      };
+      btn.addEventListener('pointerdown', press);
+      btn.addEventListener('pointerup', release);
+      btn.addEventListener('pointerleave', release);
+      btn.addEventListener('pointercancel', release);
+    }
+
+    resize() {
+      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+      this.width = window.innerWidth;
+      this.height = window.innerHeight;
+      this.canvas.width = Math.floor(this.width * this.dpr);
+      this.canvas.height = Math.floor(this.height * this.dpr);
+      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    }
+
+    updateBestUI() {
+      this.ui.bestScore.textContent = Math.floor(this.save.bestScore).toLocaleString();
+      this.ui.bestDist.textContent = `${Math.floor(this.save.bestDist)}m`;
+      this.ui.bestRelics.textContent = String(this.save.totalRelics);
+    }
+
+    updateMuteIcon() {
+      this.ui.muteBtn.textContent = this.save.muted ? '🔇' : '🔊';
+      this.sound.setMuted(this.save.muted);
+    }
+
+    toggleMute() {
+      this.save.muted = !this.save.muted;
+      writeSave(this.save);
+      this.updateMuteIcon();
+      if (!this.save.muted) this.sound.playClick();
+    }
+
+    togglePause() {
+      if (this.state === 'playing') {
+        this.state = 'paused';
+        this.ui.screenPause.classList.remove('hidden');
+        this.sound.updateContinuous(0, false, 0, false);
+      } else if (this.state === 'paused') {
+        this.state = 'playing';
+        this.ui.screenPause.classList.add('hidden');
+        this.lastFrame = performance.now();
+      }
+    }
+
+    showBanner(text, kind = 'warn', duration = 2.4) {
+      this.bannerMsg = text;
+      this.bannerKind = kind;
+      this.bannerTimer = duration;
+      this.ui.alertBanner.textContent = text;
+      this.ui.alertBanner.className = `alert-banner ${kind}`;
+    }
+
+    resetWorld(newSeed = true) {
+      if (newSeed) {
+        this.terrain = new MarsTerrain(Math.floor(Math.random() * 900) + 1);
+      }
+      this.particles = [];
+      this.floatingTexts = [];
+      this.scanWaves = [];
+      this.collectibles = [];
+      this.obstacles = [];
+      this.relays = [];
+      this.sunZones = [];
+      this.dustDevils = [];
+      this.geysers = [];
+      this.meteors = [];
+      this.bgPebbles = [];
+      this.generatedUpTo = 0;
+
+      this.currentSector = 0;
+      this.score = 0;
+      this.dataCount = 0;
+      this.relicCount = 0;
+      this.maxDistM = 0;
+      this.combo = 1;
+      this.comboTimer = 0;
+      this.scanCooldown = 0;
+      this.stormActive = false;
+      this.stormStrength = 0;
+      this.stormTimer = 20;
+      this.shake = 0;
+      this.hitFlash = 0;
+      this.bannerTimer = 0;
+      this.ui.alertBanner.classList.add('hidden');
+
+      this.rover = this.createRover(120);
+      this.ensureWorldGenerated(this.rover.x + 2800);
+      this.camera.x = this.rover.x - this.width * 0.28;
+      this.camera.y = this.rover.y - this.height * 0.54;
+      this.rebuildRelayMarkers();
+    }
+
+    startNewRun() {
+      this.resetWorld(true);
+      this.state = 'playing';
+      this.ui.screenStart.classList.add('hidden');
+      this.ui.screenPause.classList.add('hidden');
+      this.ui.screenSector.classList.add('hidden');
+      this.ui.screenGameover.classList.add('hidden');
+      this.ui.hud.classList.remove('hidden');
+      if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
+        this.ui.touchControls.classList.add('active-touch');
+        this.ui.touchControls.classList.remove('hidden');
+      }
+      this.keys.left = false;
+      this.keys.right = false;
+      this.keys.boost = false;
+      this.showBanner('JEZERO CRATER — DEPLOYMENT COMPLETE', 'info', 2.6);
+      this.lastFrame = performance.now();
+    }
+
+    returnToTitle() {
+      this.state = 'title';
+      this.resetWorld(true);
+      this.ui.hud.classList.add('hidden');
+      this.ui.touchControls.classList.add('hidden');
+      this.ui.screenPause.classList.add('hidden');
+      this.ui.screenSector.classList.add('hidden');
+      this.ui.screenGameover.classList.add('hidden');
+      this.ui.screenStart.classList.remove('hidden');
+      this.updateBestUI();
+      this.sound.updateContinuous(0, false, 0, false);
+    }
+
+    advanceNextSector() {
+      this.currentSector += 1;
+      const startX = this.currentSector * SECTOR_LENGTH_PX + 100;
+      const cfg = SECTORS[this.currentSector % SECTORS.length];
+      this.rover.x = startX;
+      this.rover.y = this.terrain.getHeight(startX) - 26;
+      this.rover.vx = 180;
+      this.rover.vy = 0;
+      this.rover.angle = this.terrain.getSlope(startX);
+      this.rover.angVel = 0;
+      this.rover.hull = Math.min(100, this.rover.hull + 30);
+      this.rover.battery = Math.min(100, this.rover.battery + 45);
+      this.rover.boost = 100;
+      this.rover.flipTimer = 0;
+      this.stormActive = false;
+      this.stormStrength = 0;
+      this.stormTimer = 14;
+      this.ensureWorldGenerated(startX + 3200);
+      this.rebuildRelayMarkers();
+
+      this.state = 'playing';
+      this.ui.screenSector.classList.add('hidden');
+      this.showBanner(`${cfg.tag} — ${cfg.name}`, 'info', 3.0);
+      this.lastFrame = performance.now();
+    }
+
+    rebuildRelayMarkers() {
+      this.ui.relayMarkers.innerHTML = '';
+      if (this.mode === 'campaign') {
+        const count = Math.floor(SECTOR_LENGTH_M / RELAY_INTERVAL_M);
+        for (let i = 1; i < count; i++) {
+          const pct = (i * RELAY_INTERVAL_M) / SECTOR_LENGTH_M * 100;
+          const m = document.createElement('div');
+          m.className = 'relay-marker';
+          m.style.left = `${pct}%`;
+          m.dataset.meter = String(this.currentSector * SECTOR_LENGTH_M + i * RELAY_INTERVAL_M);
+          this.ui.relayMarkers.appendChild(m);
+        }
+      }
+    }
+
+    // ----------------------- Procedural Chunk Spawner -----------------------
+    ensureWorldGenerated(targetX) {
+      const chunk = 600;
+      if (this.generatedUpTo === 0) {
+        this.generatedUpTo = 320;
+      }
+
+      while (this.generatedUpTo < targetX) {
+        const start = this.generatedUpTo;
+        const end = start + chunk;
+        const midX = (start + end) * 0.5;
+        const sectorNum = Math.floor(midX / SECTOR_LENGTH_PX);
+        const cfg = SECTORS[sectorNum % SECTORS.length];
+
+        // Relays every 500m & sector exit beacon
+        const mStart = Math.floor(start / PPM);
+        const mEnd = Math.floor(end / PPM);
+        const nextRelayM = Math.ceil(mStart / RELAY_INTERVAL_M) * RELAY_INTERVAL_M;
+        if (nextRelayM > 0 && nextRelayM > mStart && nextRelayM <= mEnd) {
+          const rx = nextRelayM * PPM;
+          const isSectorGate = nextRelayM % SECTOR_LENGTH_M === 0;
+          this.relays.push({
+            x: rx,
+            y: this.terrain.getHeight(rx),
+            meter: nextRelayM,
+            isSectorGate,
+            activated: false,
+            pulse: 0,
+          });
+        }
+
+        // Foreground surface pebbles/strata accents
+        for (let i = 0; i < 6; i++) {
+          const px = randRange(start, end);
+          this.bgPebbles.push({
+            x: px,
+            depth: randRange(12, 120),
+            w: randRange(6, 22),
+            h: randRange(3, 8),
+            alpha: randRange(0.12, 0.28),
+          });
+        }
+
+        // Crystal clusters (skip directly on top of spawn)
+        if (start > 360) {
+          const clusterCount = Math.random() < 0.85 ? 1 : 2;
+          for (let c = 0; c < clusterCount; c++) {
+            const cx = randRange(start + 70, end - 70);
+            const pattern = Math.random();
+            const n = pattern < 0.45 ? 3 : pattern < 0.8 ? 4 : 5;
+            const elevated = Math.random() < 0.34;
+            for (let i = 0; i < n; i++) {
+              const x = cx + i * 44;
+              const groundY = this.terrain.getHeight(x);
+              const arc = elevated ? Math.sin((i / (n - 1)) * Math.PI) * 78 + 38 : 26;
+              const r = Math.random();
+              const tier = r > 0.88 ? 3 : r > 0.58 ? 2 : 1;
+              this.collectibles.push({
+                kind: 'crystal',
+                tier,
+                x,
+                y: groundY - arc,
+                bob: Math.random() * Math.PI * 2,
+                collected: false,
+              });
+            }
+          }
+        }
+
+        // Solar battery or Repair kit
+        if (Math.random() < 0.42 && start > 500) {
+          const ux = randRange(start + 80, end - 80);
+          const isRepair = Math.random() < 0.38;
+          this.collectibles.push({
+            kind: isRepair ? 'repair' : 'battery',
+            tier: 2,
+            x: ux,
+            y: this.terrain.getHeight(ux) - 32,
+            bob: Math.random() * Math.PI * 2,
+            collected: false,
+          });
+        }
+
+        // Buried Ancient Relic (revealed via Scanner Pulse F!)
+        if (Math.random() < 0.32 && start > 620) {
+          const rx = randRange(start + 100, end - 100);
+          this.collectibles.push({
+            kind: 'relic',
+            tier: 4,
+            x: rx,
+            y: this.terrain.getHeight(rx) - 10,
+            revealed: false,
+            revealAnim: 0,
+            bob: Math.random() * Math.PI * 2,
+            collected: false,
+          });
+        }
+
+        // Sunlight Beam Zones (recharge battery & boost!)
+        if (Math.random() < 0.24 && start > 450) {
+          const sx = randRange(start + 60, end - 60);
+          this.sunZones.push({
+            x: sx,
+            w: randRange(150, 230),
+          });
+        }
+
+        // Surface boulders (keep clear of relay pads)
+        const nearRelay = this.relays.some((r) => Math.abs(r.x - midX) < 260);
+        if (!nearRelay && start > 620 && Math.random() < 0.65 * cfg.rockDensity) {
+          const bx = randRange(start + 90, end - 90);
+          const size = randRange(18, 30);
+          this.obstacles.push({
+            kind: 'boulder',
+            x: bx,
+            y: this.terrain.getHeight(bx),
+            r: size,
+            seed: Math.random() * 100,
+            hit: false,
+          });
+        }
+
+        // Dust Devils (Sector 2+)
+        if (!nearRelay && cfg.dustDevilRate > 0 && Math.random() < 0.42 * cfg.dustDevilRate) {
+          const dx = randRange(start + 120, end - 120);
+          this.dustDevils.push({
+            x: dx,
+            baseX: dx,
+            phase: Math.random() * Math.PI * 2,
+            w: randRange(36, 52),
+            h: randRange(155, 225),
+            cooldown: 0,
+          });
+        }
+
+        // Gas/Lava Geysers (Sector 3+)
+        if (!nearRelay && cfg.geyserRate > 0 && Math.random() < 0.45 * cfg.geyserRate) {
+          const gx = randRange(start + 120, end - 120);
+          this.geysers.push({
+            x: gx,
+            y: this.terrain.getHeight(gx),
+            cycle: randRange(3.2, 4.6),
+            timer: Math.random() * 3.5,
+            cooldown: 0,
+          });
+        }
+
+        this.generatedUpTo = end;
+      }
+
+      // Prune far-behind entities to keep memory small
+      const cullX = this.rover.x - 1800;
+      if (this.collectibles.length > 140) {
+        this.collectibles = this.collectibles.filter((c) => !c.collected && c.x > cullX);
+      }
+      if (this.obstacles.length > 80) {
+        this.obstacles = this.obstacles.filter((o) => o.x > cullX);
+      }
+      if (this.bgPebbles.length > 180) {
+        this.bgPebbles = this.bgPebbles.filter((p) => p.x > cullX);
+      }
+      this.sunZones = this.sunZones.filter((s) => s.x + s.w > cullX);
+      this.dustDevils = this.dustDevils.filter((d) => d.baseX > cullX);
+      this.geysers = this.geysers.filter((g) => g.x > cullX);
+      this.relays = this.relays.filter((r) => r.x > cullX - 200);
+    }
+
+    // -------------------------- Actions & FX --------------------------
+    triggerScan() {
+      if (this.scanCooldown > 0) return;
+      this.scanCooldown = 4.2;
+      this.sound.playScan();
+      this.scanWaves.push({
+        x: this.rover.x,
+        y: this.rover.y - 20,
+        r: 20,
+        maxR: 540,
+        alpha: 1,
+      });
+
+      let found = 0;
+      for (const c of this.collectibles) {
+        if (c.collected) continue;
+        const d = Math.hypot(c.x - this.rover.x, c.y - this.rover.y);
+        if (c.kind === 'relic' && !c.revealed && d < 560) {
+          c.revealed = true;
+          c.revealAnim = 1;
+          c.y = this.terrain.getHeight(c.x) - 42;
+          found++;
+          this.spawnBurst(c.x, c.y, '#7ef9ff', 14, 180);
+          this.addFloatingText(c.x, c.y - 28, 'RELIC DETECTED!', '#7ef9ff', 14);
+        }
+      }
+      if (found > 0) {
+        this.showBanner(`SCANNER: ${found} ANCIENT RELIC${found > 1 ? 'S' : ''} REVEALED`, 'info', 2.0);
+      }
+    }
+
+    spawnBurst(x, y, color, count = 10, speed = 150, upward = false) {
+      for (let i = 0; i < count; i++) {
+        const a = upward ? randRange(-Math.PI * 0.85, -Math.PI * 0.15) : Math.random() * Math.PI * 2;
+        const s = randRange(speed * 0.35, speed);
+        this.particles.push({
+          x,
+          y,
+          vx: Math.cos(a) * s,
+          vy: Math.sin(a) * s,
+          r: randRange(2, 5),
+          color,
+          life: randRange(0.28, 0.72),
+          maxLife: 0.72,
+          gravity: 280,
+        });
+      }
+    }
+
+    spawnDustPuff(x, y, count = 3, color = '#d97a49', velScale = 1) {
+      for (let i = 0; i < count; i++) {
+        this.particles.push({
+          x: x + randRange(-8, 8),
+          y: y + randRange(-3, 4),
+          vx: randRange(-65, 35) * velScale,
+          vy: randRange(-75, -18) * velScale,
+          r: randRange(4, 10),
+          color,
+          life: randRange(0.32, 0.75),
+          maxLife: 0.75,
+          gravity: -15,
+        });
+      }
+    }
+
+    addFloatingText(x, y, text, color = '#ffe599', size = 15) {
+      this.floatingTexts.push({
+        x,
+        y,
+        text,
+        color,
+        size,
+        vy: -56,
+        life: 1.15,
+        maxLife: 1.15,
+      });
+    }
+
+    damageRover(amount, reason, knockX = 0, knockY = -120) {
+      if (this.rover.invuln > 0 || this.state !== 'playing') return;
+      this.rover.hull = Math.max(0, this.rover.hull - amount);
+      this.rover.invuln = 0.75;
+      this.shake = Math.max(this.shake, Math.min(18, amount * 0.75));
+      this.hitFlash = 0.38;
+      this.rover.vx += knockX;
+      this.rover.vy += knockY;
+      this.sound.playImpact(amount / 28);
+      this.spawnBurst(this.rover.x, this.rover.y, '#ff9c66', 12, 210);
+      this.addFloatingText(this.rover.x, this.rover.y - 48, `-${Math.round(amount)} HULL`, '#ff7c7c', 15);
+
+      if (this.rover.hull <= 0) {
+        this.endRun(reason);
+      }
+    }
+
+    endRun(reason) {
+      this.state = 'gameover';
+      this.sound.playGameOver();
+      this.sound.updateContinuous(0, false, 0, false);
+
+      let newRecord = false;
+      if (this.score > this.save.bestScore) {
+        this.save.bestScore = Math.floor(this.score);
+        newRecord = true;
+      }
+      if (this.maxDistM > this.save.bestDist) {
+        this.save.bestDist = Math.floor(this.maxDistM);
+        newRecord = true;
+      }
+      this.save.totalRelics += this.relicCount;
+      writeSave(this.save);
+
+      document.getElementById('go-eyebrow').textContent = 'SIGNAL LOST';
+      document.getElementById('go-eyebrow').className = 'eyebrow danger-text';
+      document.getElementById('go-title').textContent = 'MISSION ENDED';
+      document.getElementById('go-reason').textContent = reason;
+      document.getElementById('go-score').textContent = Math.floor(this.score).toLocaleString();
+      document.getElementById('go-dist').textContent = `${Math.floor(this.maxDistM)}m`;
+      document.getElementById('go-data').textContent = String(this.dataCount);
+      document.getElementById('go-relics').textContent = String(this.relicCount);
+      document.getElementById('go-new-record').classList.toggle('hidden', !newRecord);
+      this.ui.screenGameover.classList.remove('hidden');
+      this.ui.alertBanner.classList.add('hidden');
+    }
+
+    triggerVictory() {
+      this.state = 'gameover';
+      this.sound.playSectorClear();
+      this.sound.updateContinuous(0, false, 0, false);
+
+      const bonus = 1500 + Math.round(this.rover.hull * 10);
+      this.score += bonus;
+
+      let newRecord = false;
+      if (this.score > this.save.bestScore) {
+        this.save.bestScore = Math.floor(this.score);
+        newRecord = true;
+      }
+      if (this.maxDistM > this.save.bestDist) {
+        this.save.bestDist = Math.floor(this.maxDistM);
+        newRecord = true;
+      }
+      this.save.totalRelics += this.relicCount;
+      writeSave(this.save);
+
+      document.getElementById('go-eyebrow').textContent = 'EXPEDITION ACCOMPLISHED';
+      document.getElementById('go-eyebrow').className = 'eyebrow success-text';
+      document.getElementById('go-title').textContent = 'VICTORY!';
+      document.getElementById('go-reason').textContent = `All 3 Martian sectors conquered! Mission completion bonus +${bonus} pts.`;
+      document.getElementById('go-score').textContent = Math.floor(this.score).toLocaleString();
+      document.getElementById('go-dist').textContent = `${Math.floor(this.maxDistM)}m`;
+      document.getElementById('go-data').textContent = String(this.dataCount);
+      document.getElementById('go-relics').textContent = String(this.relicCount);
+      document.getElementById('go-new-record').classList.toggle('hidden', !newRecord);
+      this.ui.screenGameover.classList.remove('hidden');
+      this.ui.alertBanner.classList.add('hidden');
+    }
+
+    triggerSectorClear(sectorCfg) {
+      if (this.currentSector >= SECTORS.length - 1) {
+        this.triggerVictory();
+        return;
+      }
+      this.state = 'sectorClear';
+      this.score += 750;
+      this.sound.playSectorClear();
+      this.sound.updateContinuous(0, false, 0, false);
+
+      document.getElementById('sector-clear-title').textContent = `${sectorCfg.tag} CLEARED`;
+      document.getElementById('sector-clear-desc').textContent = sectorCfg.desc;
+      document.getElementById('sc-score').textContent = Math.floor(this.score).toLocaleString();
+      document.getElementById('sc-data').textContent = String(this.dataCount);
+      document.getElementById('sc-relics').textContent = String(this.relicCount);
+      document.getElementById('sc-hull').textContent = `${Math.round(this.rover.hull)}%`;
+      this.ui.screenSector.classList.remove('hidden');
+      this.ui.alertBanner.classList.add('hidden');
+    }
+
+    // -------------------------- Update Loop --------------------------
+    loop(now) {
+      const rawDt = (now - this.lastFrame) / 1000;
+      this.lastFrame = now;
+      const dt = clamp(rawDt, 0.001, MAX_DT);
+
+      if (this.state === 'title') {
+        this.updateAttract(dt);
+      } else if (this.state === 'playing') {
+        this.updatePlaying(dt);
+      }
+
+      this.render();
+      requestAnimationFrame((t) => this.loop(t));
+    }
+
+    updateAttract(dt) {
+      this.time += dt;
+      // Gentle rover autopilot cruise on the title screen
+      const r = this.rover;
+      r.x += 90 * dt;
+      const gy = this.terrain.getHeight(r.x);
+      r.y = gy - 26;
+      r.angle = lerp(r.angle, this.terrain.getSlope(r.x), dt * 6);
+      r.wheelRot += (90 * dt) / 11;
+      r.mastAngle = Math.sin(this.time * 0.9) * 0.16;
+      if (Math.random() < 0.28) {
+        this.spawnDustPuff(r.x - 32, gy - 2, 1, 'rgba(220,130,82,0.55)', 0.5);
+      }
+      this.ensureWorldGenerated(r.x + 2200);
+      this.camera.x = lerp(this.camera.x, r.x - this.width * 0.34, dt * 4);
+      this.camera.y = lerp(this.camera.y, r.y - this.height * 0.56, dt * 4);
+      this.updateParticles(dt);
+      this.updateDust(dt, 0.2);
+    }
+
+    updatePlaying(dt) {
+      this.time += dt;
+      const r = this.rover;
+      const cfg = this.terrain.getSectorConfigForX(r.x);
+
+      // Edge-detect jump key
+      this.boostJustPressed = this.keys.boost && !this.wasBoostDown;
+      this.wasBoostDown = this.keys.boost;
+
+      // Cooldowns & timers
+      if (r.invuln > 0) r.invuln -= dt;
+      if (this.scanCooldown > 0) this.scanCooldown = Math.max(0, this.scanCooldown - dt);
+      if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 34);
+      if (this.hitFlash > 0) this.hitFlash = Math.max(0, this.hitFlash - dt * 1.4);
+      if (this.comboTimer > 0) {
+        this.comboTimer -= dt;
+        if (this.comboTimer <= 0) this.combo = 1;
+      }
+      if (this.bannerTimer > 0) {
+        this.bannerTimer -= dt;
+        if (this.bannerTimer <= 0) this.ui.alertBanner.classList.add('hidden');
+      }
+
+      // Dynamic Dust Storms
+      this.stormTimer -= dt;
+      if (!this.stormActive && this.stormTimer <= 0) {
+        if (Math.random() < cfg.stormChance) {
+          this.stormActive = true;
+          this.stormDuration = randRange(7.5, 11.5);
+          this.showBanner('DUST STORM INCOMING — BRACE FOR WIND', 'warn', 3.0);
+        } else {
+          this.stormTimer = randRange(12, 18);
+        }
+      } else if (this.stormActive) {
+        this.stormDuration -= dt;
+        if (this.stormDuration <= 0) {
+          this.stormActive = false;
+          this.stormTimer = randRange(15, 23);
+        }
+      }
+      this.stormStrength = lerp(this.stormStrength, this.stormActive ? 1 : 0, dt * 0.85);
+
+      // Sunlight check
+      r.inSunlight = this.sunZones.some((s) => r.x >= s.x && r.x <= s.x + s.w);
+      if (r.inSunlight) {
+        r.battery = Math.min(100, r.battery + 18 * dt);
+        r.boost = Math.min(100, r.boost + 30 * dt);
+      }
+
+      // Rover input & physics
+      const throttle = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
+      const slope = this.terrain.getSlope(r.x);
+      const canDrive = r.battery > 0.1;
+
+      if (r.grounded) {
+        // Driving force along terrain slope
+        const maxSpeed = 490;
+        const accel = throttle > 0 ? 580 : 460;
+        if (throttle !== 0 && canDrive) {
+          r.vx += throttle * accel * dt;
+          r.battery = Math.max(0, r.battery - 1.75 * dt);
+        } else {
+          // Gentle rolling friction
+          r.vx *= Math.pow(0.28, dt);
+          r.battery = Math.max(0, r.battery - 0.35 * dt);
+        }
+        // Slope gravity component
+        r.vx += Math.sin(slope) * GRAVITY * 0.56 * dt;
+        r.vx = clamp(r.vx, -240, maxSpeed);
+
+        // Passive boost recharge on ground
+        r.boost = Math.min(100, r.boost + (r.inSunlight ? 46 : 30) * dt);
+
+        // Keep rover on left boundary
+        if (r.x < 60 && r.vx < 0) {
+          r.x = 60;
+          r.vx = 0;
+        }
+
+        // Storm wind push
+        if (this.stormStrength > 0.1) {
+          r.vx -= this.stormStrength * 62 * dt;
+        }
+
+        // Jump impulse when boost tapped on ground
+        if (this.boostJustPressed && r.boost >= 8 && r.battery > 0.2) {
+          const n = this.terrain.getNormal(r.x);
+          r.vy = -315 + Math.min(0, n.y * 55);
+          r.vx += n.x * 80;
+          r.grounded = false;
+          r.boost = Math.max(0, r.boost - 12);
+          r.battery = Math.max(0, r.battery - 1.1);
+          this.spawnDustPuff(r.x, this.terrain.getHeight(r.x) - 2, 7, '#e2905b', 1.4);
+          this.sound.playTone(170, 290, 0.14, 'triangle', 0.12);
+        }
+      } else {
+        // Airborne physics
+        r.airTime += dt;
+        r.vy += GRAVITY * dt;
+        if (this.stormStrength > 0.1) {
+          r.vx -= this.stormStrength * 75 * dt;
+        }
+        // Mid-air pitch control (flip!)
+        if (throttle !== 0) {
+          r.angVel = clamp(r.angVel + throttle * 9.8 * dt, -5.6, 5.6);
+        } else {
+          r.angVel *= Math.pow(0.22, dt);
+        }
+        r.angle += r.angVel * dt;
+        r.flipAccum += r.angVel * dt;
+
+        // Detect full 360° flips
+        if (Math.abs(r.flipAccum) >= Math.PI * 1.85) {
+          const isBackflip = r.flipAccum < 0;
+          r.flipAccum = 0;
+          this.score += 250 * this.combo;
+          this.combo = Math.min(8, this.combo + 1);
+          this.comboTimer = 3.6;
+          r.boost = Math.min(100, r.boost + 24);
+          this.sound.playStunt();
+          this.spawnBurst(r.x, r.y, '#ffd166', 14, 190);
+          this.addFloatingText(
+            r.x,
+            r.y - 54,
+            `${isBackflip ? 'BACKFLIP' : 'FRONTFLIP'}! +${250 * (this.combo - 1 || 1)}`,
+            '#ffe066',
+            16
+          );
+        }
+      }
+
+      // Continuous RCS hover thrust while holding W/Up/Space
+      let boosting = false;
+      if (this.keys.boost && r.boost > 0 && r.battery > 0.1) {
+        boosting = true;
+        r.boost = Math.max(0, r.boost - 34 * dt);
+        r.battery = Math.max(0, r.battery - 1.9 * dt);
+        r.thrusterPower = lerp(r.thrusterPower, 1, dt * 14);
+        // Upward biased thrust so players can recover from flips too
+        r.vy -= 760 * dt;
+        r.vx += Math.sin(r.angle) * 145 * dt;
+        r.vy = Math.max(r.vy, -370);
+        // Gentle self-righting assist while boosting
+        const uprightDiff = wrapAngle(slope - r.angle);
+        if (Math.abs(uprightDiff) > 0.6) {
+          r.angVel += Math.sign(uprightDiff) * 5.2 * dt;
+        }
+        // Exhaust particles
+        const ex = r.x - Math.sin(r.angle) * 16;
+        const ey = r.y + Math.cos(r.angle) * 16;
+        this.particles.push({
+          x: ex + randRange(-5, 5),
+          y: ey + randRange(-2, 4),
+          vx: r.vx * 0.25 + randRange(-38, 38),
+          vy: randRange(120, 240),
+          r: randRange(3.5, 7.5),
+          color: Math.random() < 0.5 ? '#7ef9ff' : '#ffb86c',
+          life: randRange(0.14, 0.28),
+          maxLife: 0.28,
+          gravity: 40,
+        });
+      } else {
+        r.thrusterPower = lerp(r.thrusterPower, 0, dt * 12);
+      }
+
+      // Integrate position
+      r.x += r.vx * dt;
+      r.y += r.vy * dt;
+      r.wheelRot += (r.vx * dt) / 11;
+
+      // Ground contact & suspension
+      const groundY = this.terrain.getHeight(r.x);
+      const rideHeight = 25;
+
+      if (r.y + rideHeight >= groundY) {
+        const impactVy = r.vy;
+        const angleDiff = Math.abs(wrapAngle(r.angle - slope));
+
+        // Transition from air -> ground
+        if (!r.grounded) {
+          if (impactVy > 460 || (angleDiff > 1.2 && impactVy > 190)) {
+            const dmg = clamp((impactVy - 350) * 0.055 + (angleDiff > 1.2 ? 12 : 0), 6, 36);
+            this.damageRover(dmg, 'Hull breached during a hard landing.', 0, -90);
+          } else if (r.airTime > 0.7 && angleDiff < 0.48) {
+            // Smooth landing bonus!
+            const bonus = 100 * this.combo;
+            this.score += bonus;
+            r.boost = Math.min(100, r.boost + 20);
+            this.sound.playStunt();
+            this.spawnBurst(r.x, groundY - 4, '#5ce6a0', 10, 140, true);
+            this.addFloatingText(r.x, r.y - 50, `PERFECT LANDING +${bonus}`, '#72ffbd', 14);
+          } else if (impactVy > 150) {
+            this.sound.playImpact(0.25);
+            this.shake = Math.max(this.shake, 3);
+          }
+          this.spawnDustPuff(r.x, groundY - 2, clamp(Math.floor(impactVy / 45), 3, 12), '#d97a49', 1.2);
+          r.airTime = 0;
+          r.flipAccum = 0;
+        }
+
+        r.y = groundY - rideHeight;
+        r.vy = 0;
+        r.grounded = true;
+
+        // Check capsize / upside down
+        if (angleDiff > 1.95) {
+          r.flipTimer += dt;
+          r.vx *= Math.pow(0.08, dt);
+          if (throttle !== 0) {
+            // Allow player to rock rover back upright
+            r.angle += throttle * 2.1 * dt;
+          }
+          this.showBanner(`FLIP RISK! PRESS RCS OR A/D (${(2.6 - r.flipTimer).toFixed(1)}s)`, 'danger', 0.3);
+          if (r.flipTimer >= 2.6) {
+            this.endRun('Rover capsized and lost structural stability.');
+            return;
+          }
+        } else {
+          r.flipTimer = Math.max(0, r.flipTimer - dt * 3);
+          // Smoothly align chassis to terrain slope
+          const diff = wrapAngle(slope - r.angle);
+          r.angle += diff * Math.min(1, dt * 11);
+          r.angVel = 0;
+        }
+
+        // Tire dust trail
+        if (Math.abs(r.vx) > 95 && Math.random() < 0.55) {
+          this.spawnDustPuff(r.x - Math.sign(r.vx) * 28, groundY - 2, 1, 'rgba(218, 124, 72, 0.72)', 0.75);
+        }
+      } else {
+        r.grounded = false;
+        r.flipTimer = 0;
+      }
+
+      // Per-wheel visual suspension bounce
+      const wheelOffsets = [-32, 0, 32];
+      for (let i = 0; i < 3; i++) {
+        const wx = r.x + Math.cos(r.angle) * wheelOffsets[i];
+        const wy = r.y + Math.sin(r.angle) * wheelOffsets[i] + 15;
+        const wGround = this.terrain.getHeight(wx);
+        const targetOffset = r.grounded ? clamp(wGround - (wy + 11), -9, 9) : 6;
+        r.wheelBounce[i] = lerp(r.wheelBounce[i], targetOffset, dt * 16);
+      }
+
+      // Camera mast tracks velocity gently
+      r.mastAngle = lerp(r.mastAngle, clamp(r.vx / 700, -0.15, 0.25) + Math.sin(this.time * 1.4) * 0.04, dt * 4);
+
+      // Update distance & score
+      const distM = Math.max(0, r.x / PPM);
+      if (distM > this.maxDistM) {
+        this.score += (distM - this.maxDistM) * 2.0;
+        this.maxDistM = distM;
+      }
+
+      // Low battery warning / depletion
+      if (r.battery <= 0 && Math.abs(r.vx) < 12) {
+        this.endRun('Solar battery completely depleted on the Martian surface.');
+        return;
+      } else if (r.battery < 22 && this.bannerTimer <= 0 && !r.inSunlight) {
+        this.showBanner('LOW BATTERY — SEEK SOLAR CELLS OR SUNLIGHT', 'warn', 1.2);
+      }
+
+      // Check Sector Gate (Campaign mode)
+      if (this.mode === 'campaign') {
+        const gateM = (this.currentSector + 1) * SECTOR_LENGTH_M;
+        if (distM >= gateM) {
+          this.triggerSectorClear(SECTORS[this.currentSector]);
+          return;
+        }
+      } else {
+        const newSector = Math.floor(distM / SECTOR_LENGTH_M);
+        if (newSector > this.currentSector) {
+          this.currentSector = newSector;
+          const nextCfg = SECTORS[newSector % SECTORS.length];
+          this.showBanner(`ENTERING ${nextCfg.name}`, 'info', 3.0);
+        }
+      }
+
+      // Ensure chunked world ahead
+      this.ensureWorldGenerated(r.x + 2800);
+
+      // Update interactive entities
+      this.updateCollectibles(dt);
+      this.updateObstaclesAndHazards(dt, cfg);
+      this.updateRelays(dt);
+      this.updateScanWaves(dt);
+      this.updateParticles(dt);
+      this.updateDust(dt, this.stormStrength);
+
+      // Camera smooth follow with forward look-ahead
+      const targetLook = clamp(r.vx * 0.44 + 135, 110, 290);
+      this.camera.lookAhead = lerp(this.camera.lookAhead, targetLook, dt * 3.2);
+      const targetCamX = r.x - this.width * 0.34 + (this.camera.lookAhead - 135);
+      const targetCamY = Math.min(r.y - this.height * 0.54, this.terrain.getHeight(r.x) - this.height * 0.62);
+      this.camera.x = lerp(this.camera.x, targetCamX, dt * 7);
+      this.camera.y = lerp(this.camera.y, targetCamY, dt * 4.5);
+
+      // Sound modulation
+      this.sound.updateContinuous(Math.abs(r.vx) / 480, boosting, this.stormStrength, true);
+
+      // Update HUD DOM
+      this.updateHUD(cfg, distM);
+    }
+
+    updateCollectibles(dt) {
+      const r = this.rover;
+      const magnetRange = this.scanWaves.length > 0 ? 220 : 72;
+
+      for (const c of this.collectibles) {
+        if (c.collected) continue;
+        c.bob += dt * 3.1;
+        if (c.revealAnim > 0) c.revealAnim = Math.max(0, c.revealAnim - dt * 1.4);
+
+        const dx = r.x - c.x;
+        const dy = r.y - c.y;
+        const dist = Math.hypot(dx, dy);
+
+        // Mild magnet pull for crystals
+        if (c.kind === 'crystal' && dist < magnetRange && dist > 1) {
+          const pull = (1 - dist / magnetRange) * 420 * dt;
+          c.x += (dx / dist) * pull;
+          c.y += (dy / dist) * pull;
+        }
+
+        // Auto-reveal relic if rover drives right next to it
+        if (c.kind === 'relic' && !c.revealed && dist < 85) {
+          c.revealed = true;
+          c.y = this.terrain.getHeight(c.x) - 42;
+          this.spawnBurst(c.x, c.y, '#7ef9ff', 10, 130);
+        }
+
+        // Pickup radius
+        if (dist < (c.kind === 'relic' ? 54 : 44)) {
+          if (c.kind === 'relic' && !c.revealed) continue;
+          c.collected = true;
+
+          if (c.kind === 'crystal') {
+            this.dataCount += c.tier;
+            const pts = (c.tier === 3 ? 250 : c.tier === 2 ? 120 : 50) * this.combo;
+            this.score += pts;
+            this.combo = Math.min(8, this.combo + (c.tier >= 2 ? 1 : 0));
+            this.comboTimer = 3.2;
+            const col = c.tier === 3 ? '#d896ff' : c.tier === 2 ? '#ffd166' : '#7ef9ff';
+            this.sound.playPickup(c.tier, this.combo);
+            this.spawnBurst(c.x, c.y, col, 10, 160);
+            this.addFloatingText(c.x, c.y - 16, `+${pts}`, col, c.tier === 3 ? 16 : 13);
+          } else if (c.kind === 'battery') {
+            r.battery = Math.min(100, r.battery + 30);
+            r.boost = Math.min(100, r.boost + 35);
+            this.score += 80;
+            this.sound.playBattery();
+            this.spawnBurst(c.x, c.y, '#ffd166', 12, 160);
+            this.addFloatingText(c.x, c.y - 20, '+30% BATTERY', '#ffe066', 14);
+          } else if (c.kind === 'repair') {
+            r.hull = Math.min(100, r.hull + 28);
+            this.score += 80;
+            this.sound.playRepair();
+            this.spawnBurst(c.x, c.y, '#5ce6a0', 12, 160);
+            this.addFloatingText(c.x, c.y - 20, '+28% HULL', '#7affc2', 14);
+          } else if (c.kind === 'relic') {
+            this.relicCount += 1;
+            const pts = 450 * this.combo;
+            this.score += pts;
+            this.sound.playRelic();
+            this.spawnBurst(c.x, c.y, '#7ef9ff', 22, 230);
+            this.addFloatingText(c.x, c.y - 24, `RELIC! +${pts}`, '#a8fbff', 18);
+          }
+        }
+      }
+    }
+
+    updateObstaclesAndHazards(dt, cfg) {
+      const r = this.rover;
+
+      // Boulders
+      for (const o of this.obstacles) {
+        if (o.hit) continue;
+        const dist = Math.hypot(r.x - o.x, r.y + 6 - (o.y - o.r * 0.45));
+        if (dist < o.r + 24) {
+          o.hit = true;
+          this.damageRover(14, 'Hull fractured against a Martian boulder.', -120, -190);
+          this.spawnBurst(o.x, o.y - o.r * 0.5, '#b85a36', 14, 210);
+        }
+      }
+
+      // Dust Devils
+      for (const d of this.dustDevils) {
+        d.phase += dt * 1.3;
+        d.x = d.baseX + Math.sin(d.phase) * 90;
+        if (d.cooldown > 0) d.cooldown -= dt;
+        const gy = this.terrain.getHeight(d.x);
+        if (Math.abs(r.x - d.x) < d.w * 0.8 && r.y > gy - d.h && r.y < gy + 20) {
+          r.vy -= 420 * dt;
+          r.vx -= 140 * dt;
+          r.angVel += Math.sin(this.time * 12) * 5 * dt;
+          if (d.cooldown <= 0) {
+            d.cooldown = 1.0;
+            this.damageRover(9, 'Rover battered inside a Martian dust devil.', -60, -140);
+          }
+        }
+      }
+
+      // Gas/Magma Geysers
+      for (const g of this.geysers) {
+        g.timer = (g.timer + dt) % g.cycle;
+        if (g.cooldown > 0) g.cooldown -= dt;
+        const erupting = g.timer > g.cycle - 1.1;
+        if (erupting) {
+          if (Math.random() < 0.8) {
+            this.particles.push({
+              x: g.x + randRange(-14, 14),
+              y: g.y - 6,
+              vx: randRange(-35, 35),
+              vy: randRange(-420, -250),
+              r: randRange(5, 11),
+              color: Math.random() < 0.45 ? '#ffae42' : '#ff5e3a',
+              life: randRange(0.28, 0.55),
+              maxLife: 0.55,
+              gravity: 120,
+            });
+          }
+          if (Math.abs(r.x - g.x) < 34 && r.y > g.y - 230 && g.cooldown <= 0) {
+            g.cooldown = 0.9;
+            this.damageRover(18, 'Thermal vent eruption damaged the chassis.', 0, -290);
+          }
+        }
+      }
+
+      // Micrometeorites (Sector 2+)
+      if (cfg.meteorRate > 0) {
+        this.meteorSpawnTimer -= dt;
+        if (this.meteorSpawnTimer <= 0) {
+          this.meteorSpawnTimer = randRange(1.8, 3.8) / Math.max(0.3, cfg.meteorRate);
+          const tx = r.x + randRange(220, 720);
+          this.meteors.push({
+            x: tx + randRange(160, 280),
+            y: this.camera.y - 120,
+            vx: -240,
+            vy: 420,
+            r: randRange(10, 15),
+          });
+        }
+      }
+
+      for (let i = this.meteors.length - 1; i >= 0; i--) {
+        const m = this.meteors[i];
+        m.x += m.vx * dt;
+        m.y += m.vy * dt;
+        if (Math.random() < 0.75) {
+          this.particles.push({
+            x: m.x,
+            y: m.y,
+            vx: randRange(-25, 25),
+            vy: randRange(-30, 10),
+            r: randRange(3, 6.5),
+            color: Math.random() < 0.5 ? '#ffd166' : '#ff6b35',
+            life: 0.25,
+            maxLife: 0.25,
+            gravity: 0,
+          });
+        }
+        // Check rover hit
+        if (Math.hypot(m.x - r.x, m.y - r.y) < m.r + 28) {
+          this.damageRover(22, 'Direct micrometeorite impact destroyed the rover.', -110, -160);
+          this.spawnBurst(m.x, m.y, '#ff9c4a', 18, 250);
+          this.meteors.splice(i, 1);
+          continue;
+        }
+        // Check ground impact
+        if (m.y >= this.terrain.getHeight(m.x)) {
+          this.spawnBurst(m.x, this.terrain.getHeight(m.x) - 4, '#ff7b3b', 14, 210, true);
+          this.shake = Math.max(this.shake, 5);
+          if (Math.abs(m.x - r.x) < 600) {
+            this.sound.playImpact(0.38);
+          }
+          this.meteors.splice(i, 1);
+        }
+      }
+    }
+
+    updateRelays(dt) {
+      const r = this.rover;
+      for (const rel of this.relays) {
+        rel.pulse += dt * 3;
+        if (!rel.activated && r.x >= rel.x - 18) {
+          rel.activated = true;
+          if (!rel.isSectorGate || this.mode === 'endless') {
+            r.hull = Math.min(100, r.hull + 20);
+            r.battery = Math.min(100, r.battery + 35);
+            r.boost = 100;
+            this.score += 200;
+            this.sound.playCheckpoint();
+            this.spawnBurst(rel.x, rel.y - 75, '#5ce6a0', 18, 190);
+            this.addFloatingText(rel.x, rel.y - 95, 'RELAY UPLINK! +200', '#7affc2', 16);
+            this.showBanner(`COMM RELAY ${rel.meter}m — SYSTEMS RECHARGED`, 'info', 2.2);
+
+            const marker = this.ui.relayMarkers.querySelector(`[data-meter="${rel.meter}"]`);
+            if (marker) marker.classList.add('reached');
+          }
+        }
+      }
+    }
+
+    updateScanWaves(dt) {
+      for (let i = this.scanWaves.length - 1; i >= 0; i--) {
+        const w = this.scanWaves[i];
+        w.r += 760 * dt;
+        w.alpha = clamp(1 - w.r / w.maxR, 0, 1);
+        if (w.r >= w.maxR) this.scanWaves.splice(i, 1);
+      }
+    }
+
+    updateParticles(dt) {
+      for (let i = this.particles.length - 1; i >= 0; i--) {
+        const p = this.particles[i];
+        p.life -= dt;
+        if (p.life <= 0) {
+          this.particles.splice(i, 1);
+          continue;
+        }
+        p.vy += p.gravity * dt;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+      }
+
+      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
+        const t = this.floatingTexts[i];
+        t.life -= dt;
+        if (t.life <= 0) {
+          this.floatingTexts.splice(i, 1);
+          continue;
+        }
+        t.y += t.vy * dt;
+      }
+    }
+
+    updateDust(dt, stormStr) {
+      const speedMult = 1 + stormStr * 5.2;
+      for (const d of this.ambientDust) {
+        d.x -= d.speed * speedMult * dt;
+        d.y += Math.sin(this.time * 1.4 + d.x * 10) * 0.015 * dt;
+        if (d.x < -0.05) {
+          d.x = 1.05;
+          d.y = Math.random();
+        }
+      }
+    }
+
+    updateHUD(cfg, distM) {
+      const r = this.rover;
+      const hullPct = Math.round(r.hull);
+      const batPct = Math.round(r.battery);
+      const boostPct = Math.round(r.boost);
+
+      this.ui.hullBar.style.width = `${hullPct}%`;
+      this.ui.hullVal.textContent = `${hullPct}%`;
+      this.ui.hullGauge.classList.toggle('critical', hullPct <= 28);
+
+      this.ui.batBar.style.width = `${batPct}%`;
+      this.ui.batVal.textContent = `${batPct}%`;
+      this.ui.batGauge.classList.toggle('critical', batPct <= 22);
+
+      this.ui.boostBar.style.width = `${boostPct}%`;
+      this.ui.boostVal.textContent = `${boostPct}%`;
+
+      this.ui.sectorTag.textContent = this.mode === 'endless' ? `ZONE ${this.currentSector + 1}` : cfg.tag;
+      this.ui.sectorName.textContent = cfg.name;
+
+      const sectorStartM = this.currentSector * SECTOR_LENGTH_M;
+      const progress = clamp((distM - sectorStartM) / SECTOR_LENGTH_M, 0, 1);
+      this.ui.distFill.style.width = `${progress * 100}%`;
+      this.ui.roverDot.style.left = `${progress * 100}%`;
+      this.ui.distVal.textContent = `${Math.floor(distM)}m`;
+      this.ui.speedVal.textContent = `${Math.abs(r.vx / PPM).toFixed(1)} m/s`;
+      this.ui.goalVal.textContent = this.mode === 'campaign'
+        ? `/ ${(this.currentSector + 1) * SECTOR_LENGTH_M}m`
+        : 'ENDLESS';
+
+      this.ui.scoreVal.textContent = Math.floor(this.score).toLocaleString();
+      this.ui.dataVal.textContent = String(this.dataCount);
+
+      if (this.combo > 1) {
+        this.ui.comboBadge.textContent = `x${this.combo}`;
+        this.ui.comboBadge.classList.remove('hidden');
+      } else {
+        this.ui.comboBadge.classList.add('hidden');
+      }
+
+      if (this.scanCooldown > 0) {
+        this.ui.scanBtnHud.classList.add('cooling');
+        this.ui.scanCd.textContent = `${Math.ceil(this.scanCooldown)}`;
+      } else {
+        this.ui.scanBtnHud.classList.remove('cooling');
+        this.ui.scanCd.textContent = '';
+      }
+    }
+
+    // -------------------------- Rendering --------------------------
+    render() {
+      const ctx = this.ctx;
+      const w = this.width;
+      const h = this.height;
+      const cfg = this.terrain.getSectorConfigForX(Math.max(0, this.rover.x));
+
+      // 1. Martian Sky Gradient
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
+      skyGrad.addColorStop(0, cfg.skyTop);
+      skyGrad.addColorStop(0.5, cfg.skyMid);
+      skyGrad.addColorStop(1, cfg.skyHorizon);
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, w, h);
+
+      // 2. Stars, Earth dot, Phobos & Deimos
+      this.drawCelestials(ctx, w, h);
+
+      // 3. Multi-layer Parallax Mountains
+      this.drawParallaxMountains(ctx, w, h, 0.08, h * 0.61, 88, 0.0021, cfg.farMountain, 1.3);
+      this.drawParallaxMountains(ctx, w, h, 0.18, h * 0.68, 66, 0.0034, cfg.midMountain, 3.8);
+      this.drawParallaxMountains(ctx, w, h, 0.32, h * 0.74, 48, 0.0049, cfg.nearMountain, 7.1);
+
+      // Horizon atmospheric haze
+      const haze = ctx.createLinearGradient(0, h * 0.45, 0, h);
+      haze.addColorStop(0, 'rgba(0,0,0,0)');
+      haze.addColorStop(1, cfg.hazeColor);
+      ctx.fillStyle = haze;
+      ctx.fillRect(0, h * 0.45, w, h * 0.55);
+
+      // Apply camera transform + shake
+      ctx.save();
+      const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake * 1.4 : 0;
+      const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake * 1.4 : 0;
+      ctx.translate(-this.camera.x + sx, -this.camera.y + sy);
+
+      // 4. Sunlight Recharge Shafts (behind rover)
+      this.drawSunZones(ctx);
+
+      // 5. Comm Relays & Sector Gate Beacons
+      this.drawRelays(ctx);
+
+      // 6. Terrain Polygon with Rock Strata
+      this.drawTerrain(ctx, cfg);
+
+      // 7. Geysers, Boulders, Dust Devils
+      this.drawHazards(ctx);
+
+      // 8. Collectibles & Buried Relics
+      this.drawCollectibles(ctx);
+
+      // 9. Scanner Pulse Waves
+      this.drawScanWaves(ctx);
+
+      // 10. Mars Rover (6-wheel rocker-bogie)
+      this.drawRover(ctx);
+
+      // 11. Micrometeorites, Particles & Floating Texts
+      this.drawMeteors(ctx);
+      this.drawParticles(ctx);
+      this.drawFloatingTexts(ctx);
+
+      ctx.restore();
+
+      // 12. Foreground Wind & Dust Storm Overlay
+      this.drawDustAndStormOverlay(ctx, w, h);
+
+      // 13. Damage Vignette Flash
+      if (this.hitFlash > 0) {
+        const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
+        vig.addColorStop(0, 'rgba(255,60,40,0)');
+        vig.addColorStop(1, `rgba(255,65,45,${this.hitFlash * 0.65})`);
+        ctx.fillStyle = vig;
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+
+    drawCelestials(ctx, w, h) {
+      // Twinkling stars
+      for (const s of this.stars) {
+        const tw = 0.65 + 0.35 * Math.sin(this.time * 2.1 + s.twinkle);
+        ctx.globalAlpha = s.alpha * tw * (1 - this.stormStrength * 0.65);
+        ctx.fillStyle = '#fff6eb';
+        ctx.beginPath();
+        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+
+      // Distant pale blue Earth dot
+      const earthX = w * 0.74;
+      const earthY = h * 0.16;
+      ctx.fillStyle = 'rgba(135, 220, 255, 0.32)';
+      ctx.beginPath();
+      ctx.arc(earthX, earthY, 8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#9fe6ff';
+      ctx.beginPath();
+      ctx.arc(earthX, earthY, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Sun haze glow near horizon
+      const sunX = w * 0.8;
+      const sunY = h * 0.38;
+      const sunGrad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 170);
+      sunGrad.addColorStop(0, 'rgba(255, 240, 210, 0.92)');
+      sunGrad.addColorStop(0.18, 'rgba(255, 198, 130, 0.52)');
+      sunGrad.addColorStop(1, 'rgba(255, 140, 80, 0)');
+      ctx.fillStyle = sunGrad;
+      ctx.beginPath();
+      ctx.arc(sunX, sunY, 170, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Phobos moon
+      const px = w * 0.22;
+      const py = h * 0.21;
+      ctx.save();
+      ctx.globalAlpha = 0.82 * (1 - this.stormStrength * 0.5);
+      ctx.fillStyle = '#d9bfa8';
+      ctx.beginPath();
+      ctx.ellipse(px, py, 24, 20, -0.35, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#a3806a';
+      ctx.beginPath();
+      ctx.arc(px - 6, py - 3, 5.5, 0, Math.PI * 2);
+      ctx.arc(px + 9, py + 5, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    drawParallaxMountains(ctx, w, h, parallax, baseY, amp, freq, color, phase) {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.moveTo(0, h);
+      const step = 28;
+      for (let sx = 0; sx <= w + step; sx += step) {
+        const wx = sx + this.camera.x * parallax;
+        const m1 = Math.sin(wx * freq + phase) * amp;
+        const m2 = Math.cos(wx * freq * 2.25 + phase * 1.6) * amp * 0.42;
+        // Slight flat-top mesa clamping
+        const raw = m1 + m2;
+        const mesa = clamp(raw, -amp * 0.72, amp * 0.85);
+        ctx.lineTo(sx, baseY - mesa);
+      }
+      ctx.lineTo(w, h);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    drawSunZones(ctx) {
+      const topY = this.camera.y - 40;
+      for (const s of this.sunZones) {
+        if (s.x + s.w < this.camera.x - 100 || s.x > this.camera.x + this.width + 100) continue;
+        const grad = ctx.createLinearGradient(s.x, topY, s.x + s.w * 0.5, this.terrain.getHeight(s.x + s.w * 0.5));
+        grad.addColorStop(0, 'rgba(255, 224, 130, 0)');
+        grad.addColorStop(0.55, 'rgba(255, 220, 120, 0.16)');
+        grad.addColorStop(1, 'rgba(255, 232, 150, 0.04)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(s.x + 120, topY);
+        ctx.lineTo(s.x + s.w + 120, topY);
+        ctx.lineTo(s.x + s.w, this.terrain.getHeight(s.x + s.w) + 60);
+        ctx.lineTo(s.x, this.terrain.getHeight(s.x) + 60);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    drawTerrain(ctx, cfg) {
+      const startX = Math.floor((this.camera.x - 60) / 18) * 18;
+      const endX = this.camera.x + this.width + 80;
+      const bottomY = this.camera.y + this.height + 160;
+
+      // Base soil gradient
+      const grad = ctx.createLinearGradient(0, this.camera.y + this.height * 0.42, 0, bottomY);
+      grad.addColorStop(0, cfg.terrainTop);
+      grad.addColorStop(0.32, cfg.terrainMid);
+      grad.addColorStop(1, cfg.terrainDeep);
+
+      ctx.beginPath();
+      ctx.moveTo(startX, bottomY);
+      for (let x = startX; x <= endX; x += 18) {
+        ctx.lineTo(x, this.terrain.getHeight(x));
+      }
+      ctx.lineTo(endX, bottomY);
+      ctx.closePath();
+      ctx.fillStyle = grad;
+      ctx.fill();
+
+      // Sunlit top crust rim
+      ctx.beginPath();
+      for (let x = startX; x <= endX; x += 18) {
+        const y = this.terrain.getHeight(x);
+        if (x === startX) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
+      ctx.lineWidth = 6;
+      ctx.strokeStyle = 'rgba(255, 196, 138, 0.42)';
+      ctx.stroke();
+
+      // Subsurface strata pebbles
+      ctx.fillStyle = cfg.strata;
+      for (const p of this.bgPebbles) {
+        if (p.x < startX - 40 || p.x > endX + 40) continue;
+        const gy = this.terrain.getHeight(p.x);
+        ctx.beginPath();
+        ctx.ellipse(p.x, gy + p.depth, p.w, p.h, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    drawRelays(ctx) {
+      for (const rel of this.relays) {
+        if (rel.x < this.camera.x - 160 || rel.x > this.camera.x + this.width + 160) continue;
+        const y = rel.y;
+        const color = rel.activated ? '#5ce6a0' : rel.isSectorGate ? '#ffd166' : '#7ef9ff';
+
+        // Vertical uplink beam for sector gates
+        if (rel.isSectorGate) {
+          const beam = ctx.createLinearGradient(rel.x, y - 560, rel.x, y);
+          beam.addColorStop(0, 'rgba(255, 209, 102, 0)');
+          beam.addColorStop(1, 'rgba(255, 209, 102, 0.34)');
+          ctx.fillStyle = beam;
+          ctx.fillRect(rel.x - 28, y - 560, 56, 560);
+        }
+
+        // Base pad
+        ctx.fillStyle = '#2d3340';
+        ctx.fillRect(rel.x - 26, y - 8, 52, 10);
+        // Mast
+        ctx.fillStyle = '#cfd8e3';
+        ctx.fillRect(rel.x - 4, y - 92, 8, 86);
+        // Crossbar & solar wings
+        ctx.fillStyle = '#1f4e78';
+        ctx.fillRect(rel.x - 32, y - 62, 24, 9);
+        ctx.fillRect(rel.x + 8, y - 62, 24, 9);
+        ctx.strokeStyle = '#7ef9ff';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(rel.x - 32, y - 62, 24, 9);
+        ctx.strokeRect(rel.x + 8, y - 62, 24, 9);
+
+        // Beacon dome
+        const glowR = 11 + Math.sin(rel.pulse) * 4;
+        ctx.fillStyle = color;
+        ctx.globalAlpha = 0.28;
+        ctx.beginPath();
+        ctx.arc(rel.x, y - 96, glowR + 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 1;
+        ctx.beginPath();
+        ctx.arc(rel.x, y - 96, 6.5, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Distance label
+        ctx.fillStyle = '#f9efe7';
+        ctx.font = 'bold 10px Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(rel.isSectorGate ? 'UPLINK GATE' : `${rel.meter}m`, rel.x, y - 114);
+      }
+    }
+
+    drawHazards(ctx) {
+      // Boulders
+      for (const o of this.obstacles) {
+        if (o.x < this.camera.x - 80 || o.x > this.camera.x + this.width + 80) continue;
+        ctx.save();
+        ctx.translate(o.x, o.y);
+        ctx.fillStyle = o.hit ? '#542a22' : '#5e291f';
+        ctx.beginPath();
+        ctx.moveTo(-o.r, 4);
+        ctx.lineTo(-o.r * 0.78, -o.r * 0.65);
+        ctx.lineTo(-o.r * 0.15, -o.r * 1.05);
+        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
+        ctx.lineTo(o.r, 4);
+        ctx.closePath();
+        ctx.fill();
+
+        // Highlight facet
+        ctx.fillStyle = 'rgba(255, 168, 118, 0.22)';
+        ctx.beginPath();
+        ctx.moveTo(-o.r * 0.15, -o.r * 1.05);
+        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
+        ctx.lineTo(o.r * 0.12, -o.r * 0.15);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+
+      // Dust Devils
+      for (const d of this.dustDevils) {
+        if (d.x < this.camera.x - 100 || d.x > this.camera.x + this.width + 100) continue;
+        const gy = this.terrain.getHeight(d.x);
+        ctx.save();
+        for (let i = 0; i < 8; i++) {
+          const frac = i / 7;
+          const ry = gy - frac * d.h;
+          const rw = lerp(d.w * 0.45, d.w * 1.35, frac);
+          const sway = Math.sin(this.time * 7 + i * 0.9) * (6 + frac * 14);
+          ctx.fillStyle = `rgba(222, 128, 82, ${0.26 - frac * 0.15})`;
+          ctx.beginPath();
+          ctx.ellipse(d.x + sway, ry, rw, 12 + frac * 8, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Thermal Geysers
+      for (const g of this.geysers) {
+        if (g.x < this.camera.x - 80 || g.x > this.camera.x + this.width + 80) continue;
+        const warning = g.timer > g.cycle - 1.9 && g.timer <= g.cycle - 1.1;
+        const erupting = g.timer > g.cycle - 1.1;
+        ctx.fillStyle = erupting ? '#ff7c3a' : warning ? '#ffae42' : '#4a1b18';
+        ctx.beginPath();
+        ctx.ellipse(g.x, g.y + 1, 22, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+        if (warning) {
+          ctx.fillStyle = `rgba(255, 190, 80, ${0.35 + Math.sin(this.time * 24) * 0.25})`;
+          ctx.beginPath();
+          ctx.ellipse(g.x, g.y - 4, 18, 20, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+
+    drawCollectibles(ctx) {
+      for (const c of this.collectibles) {
+        if (c.collected || c.x < this.camera.x - 60 || c.x > this.camera.x + this.width + 60) continue;
+        const by = c.y + Math.sin(c.bob) * (c.kind === 'relic' && !c.revealed ? 0 : 6);
+
+        ctx.save();
+        ctx.translate(c.x, by);
+
+        if (c.kind === 'crystal') {
+          const color = c.tier === 3 ? '#d896ff' : c.tier === 2 ? '#ffd166' : '#7ef9ff';
+          ctx.fillStyle = color;
+          ctx.globalAlpha = 0.22;
+          ctx.beginPath();
+          ctx.arc(0, 0, 18, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+          ctx.beginPath();
+          ctx.moveTo(0, -13);
+          ctx.lineTo(9, -3);
+          ctx.lineTo(5, 12);
+          ctx.lineTo(-5, 12);
+          ctx.lineTo(-9, -3);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = 'rgba(255,255,255,0.65)';
+          ctx.beginPath();
+          ctx.moveTo(0, -12);
+          ctx.lineTo(3, -2);
+          ctx.lineTo(0, 10);
+          ctx.lineTo(-3, -2);
+          ctx.closePath();
+          ctx.fill();
+        } else if (c.kind === 'battery') {
+          ctx.fillStyle = 'rgba(255, 209, 102, 0.24)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#2c2214';
+          ctx.strokeStyle = '#ffd166';
+          ctx.lineWidth = 2;
+          ctx.fillRect(-11, -8, 22, 16);
+          ctx.strokeRect(-11, -8, 22, 16);
+          ctx.fillStyle = '#ffd166';
+          ctx.fillRect(11, -4, 3.5, 8);
+          // Lightning bolt
+          ctx.fillStyle = '#fff3b0';
+          ctx.beginPath();
+          ctx.moveTo(1, -5);
+          ctx.lineTo(-4, 1);
+          ctx.lineTo(0, 1);
+          ctx.lineTo(-1, 5.5);
+          ctx.lineTo(4, -1);
+          ctx.lineTo(0, -1);
+          ctx.closePath();
+          ctx.fill();
+        } else if (c.kind === 'repair') {
+          ctx.fillStyle = 'rgba(92, 230, 160, 0.22)';
+          ctx.beginPath();
+          ctx.arc(0, 0, 22, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#182b24';
+          ctx.strokeStyle = '#5ce6a0';
+          ctx.lineWidth = 2;
+          ctx.fillRect(-11, -10, 22, 20);
+          ctx.strokeRect(-11, -10, 22, 20);
+          ctx.fillStyle = '#7affc2';
+          ctx.fillRect(-2.5, -6.5, 5, 13);
+          ctx.fillRect(-6.5, -2.5, 13, 5);
+        } else if (c.kind === 'relic') {
+          if (!c.revealed) {
+            // Subtle shimmering buried mound hint
+            ctx.fillStyle = '#9e4729';
+            ctx.beginPath();
+            ctx.ellipse(0, 8, 16, 7, 0, Math.PI, Math.PI * 2);
+            ctx.fill();
+            const pulse = 0.4 + 0.4 * Math.sin(this.time * 4.5 + c.bob);
+            ctx.fillStyle = `rgba(126, 249, 255, ${pulse})`;
+            ctx.beginPath();
+            ctx.arc(0, 3, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.fillStyle = 'rgba(126, 249, 255, 0.28)';
+            ctx.beginPath();
+            ctx.arc(0, 0, 28, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.rotate(this.time * 1.4);
+            ctx.strokeStyle = '#c8fcff';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(-10, -10, 20, 20);
+            ctx.fillStyle = '#7ef9ff';
+            ctx.rotate(Math.PI / 4);
+            ctx.fillRect(-7, -7, 14, 14);
+          }
+        }
+        ctx.restore();
+      }
+    }
+
+    drawScanWaves(ctx) {
+      for (const w of this.scanWaves) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(126, 249, 255, ${w.alpha * 0.85})`;
+        ctx.lineWidth = 3.5;
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.strokeStyle = `rgba(200, 252, 255, ${w.alpha * 0.35})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(w.x, w.y, w.r * 0.88, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    drawRover(ctx) {
+      const r = this.rover;
+      ctx.save();
+      ctx.translate(r.x, r.y);
+      ctx.rotate(r.angle);
+
+      // Blink briefly during damage invulnerability
+      if (r.invuln > 0 && Math.floor(this.time * 18) % 2 === 0) {
+        ctx.globalAlpha = 0.58;
+      }
+
+      // Soft ground shadow
+      if (r.grounded) {
+        ctx.fillStyle = 'rgba(20, 6, 6, 0.38)';
+        ctx.beginPath();
+        ctx.ellipse(0, 25, 42, 7, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Thruster flame cone
+      if (r.thrusterPower > 0.08) {
+        const fLen = 22 + r.thrusterPower * 24 + Math.random() * 10;
+        const grad = ctx.createLinearGradient(0, 12, 0, 12 + fLen);
+        grad.addColorStop(0, '#ffffff');
+        grad.addColorStop(0.35, '#7ef9ff');
+        grad.addColorStop(1, 'rgba(255, 130, 60, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(-10, 11);
+        ctx.lineTo(10, 11);
+        ctx.lineTo(0, 12 + fLen);
+        ctx.closePath();
+        ctx.fill();
+      }
+
+      // Suspension rocker-bogie struts
+      const wheelX = [-32, 0, 32];
+      const wheelY = wheelX.map((_, i) => 14 + r.wheelBounce[i]);
+      ctx.strokeStyle = '#b4c5d6';
+      ctx.lineWidth = 3.5;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-22, 6);
+      ctx.lineTo(wheelX[0], wheelY[0]);
+      ctx.moveTo(0, 6);
+      ctx.lineTo(wheelX[1], wheelY[1]);
+      ctx.moveTo(22, 6);
+      ctx.lineTo(wheelX[2], wheelY[2]);
+      ctx.stroke();
+
+      // Linkage bar
+      ctx.strokeStyle = '#75889c';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(wheelX[0], wheelY[0]);
+      ctx.lineTo(wheelX[1] - 4, wheelY[1] - 4);
+      ctx.lineTo(wheelX[2], wheelY[2]);
+      ctx.stroke();
+
+      // High-gain antenna
+      ctx.strokeStyle = '#dce6f2';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(-24, -8);
+      ctx.lineTo(-29, -24);
+      ctx.stroke();
+      ctx.fillStyle = Math.sin(this.time * 6) > 0 ? '#7ef9ff' : '#256c78';
+      ctx.beginPath();
+      ctx.arc(-29, -24, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Camera Mast
+      ctx.save();
+      ctx.translate(16, -8);
+      ctx.fillStyle = '#e6edf5';
+      ctx.fillRect(-3.5, -24, 7, 24);
+      ctx.translate(0, -24);
+      ctx.rotate(r.mastAngle);
+      ctx.fillStyle = '#f2f7fc';
+      ctx.fillRect(-8, -6, 20, 11);
+      // Glowing cyan ChemCam lens
+      ctx.fillStyle = '#2bd9ff';
+      ctx.beginPath();
+      ctx.arc(8.5, -0.5, 3.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(9.5, -1.6, 1.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Main chassis deck
+      ctx.fillStyle = '#e4ecf5';
+      ctx.beginPath();
+      ctx.roundRect(-30, -9, 58, 17, 5);
+      ctx.fill();
+
+      // Solar wing top panel
+      ctx.fillStyle = r.inSunlight ? '#2a6f9c' : '#1b3552';
+      ctx.fillRect(-26, -12, 34, 4.5);
+      ctx.strokeStyle = r.inSunlight ? '#ffe28a' : '#5ce1e6';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(-26, -12, 34, 4.5);
+
+      // Orange NASA-inspired accent stripe
+      ctx.fillStyle = '#f27c42';
+      ctx.fillRect(-26, -3, 50, 4.5);
+
+      // Telemetry lights on side hull
+      ctx.fillStyle = r.battery < 22 ? '#ff6b6b' : '#ffd166';
+      ctx.fillRect(-18, 3, 11, 2.5);
+      ctx.fillStyle = '#5ce1e6';
+      ctx.fillRect(0, 3, 16, 2.5);
+
+      // Headlight beam cone
+      const beam = ctx.createLinearGradient(28, -2, 130, 16);
+      beam.addColorStop(0, 'rgba(200, 248, 255, 0.32)');
+      beam.addColorStop(1, 'rgba(200, 248, 255, 0)');
+      ctx.fillStyle = beam;
+      ctx.beginPath();
+      ctx.moveTo(27, -4);
+      ctx.lineTo(135, -18);
+      ctx.lineTo(135, 30);
+      ctx.lineTo(27, 4);
+      ctx.closePath();
+      ctx.fill();
+
+      // 3 visible grooved rover wheels (representing 6-wheel drive)
+      for (let i = 0; i < 3; i++) {
+        ctx.save();
+        ctx.translate(wheelX[i], wheelY[i]);
+        ctx.rotate(r.wheelRot);
+        ctx.fillStyle = '#1f252e';
+        ctx.strokeStyle = '#d6e0ec';
+        ctx.lineWidth = 2.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Spokes
+        ctx.strokeStyle = '#7c8fa6';
+        ctx.lineWidth = 1.6;
+        for (let k = 0; k < 4; k++) {
+          const a = (k * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3);
+          ctx.lineTo(Math.cos(a) * 9.5, Math.sin(a) * 9.5);
+          ctx.stroke();
+        }
+        // Hubcap
+        ctx.fillStyle = '#f27c42';
+        ctx.beginPath();
+        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      ctx.restore();
+    }
+
+    drawMeteors(ctx) {
+      for (const m of this.meteors) {
+        ctx.save();
+        ctx.translate(m.x, m.y);
+        const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, m.r * 1.9);
+        grad.addColorStop(0, '#fff2c2');
+        grad.addColorStop(0.5, '#ff8533');
+        grad.addColorStop(1, 'rgba(255, 80, 30, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(0, 0, m.r * 1.9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#4a2016';
+        ctx.beginPath();
+        ctx.arc(0, 0, m.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    drawParticles(ctx) {
+      for (const p of this.particles) {
+        const a = clamp(p.life / p.maxLife, 0, 1);
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * (0.45 + 0.55 * a), 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawFloatingTexts(ctx) {
+      ctx.textAlign = 'center';
+      for (const t of this.floatingTexts) {
+        const a = clamp(t.life / t.maxLife, 0, 1);
+        ctx.globalAlpha = a;
+        ctx.font = `900 ${t.size}px Segoe UI, sans-serif`;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = 'rgba(18, 8, 16, 0.8)';
+        ctx.strokeText(t.text, t.x, t.y);
+        ctx.fillStyle = t.color;
+        ctx.fillText(t.text, t.x, t.y);
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    drawDustAndStormOverlay(ctx, w, h) {
+      // Drifting ambient dust specks
+      for (const d of this.ambientDust) {
+        const alpha = d.alpha * (0.65 + this.stormStrength * 0.9);
+        ctx.fillStyle = `rgba(245, 178, 130, ${alpha})`;
+        ctx.beginPath();
+        ctx.arc(d.x * w, d.y * h, d.r * (1 + this.stormStrength * 0.5), 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Storm fog & high-speed wind streaks
+      if (this.stormStrength > 0.04) {
+        ctx.fillStyle = `rgba(176, 78, 42, ${this.stormStrength * 0.28})`;
+        ctx.fillRect(0, 0, w, h);
+
+        ctx.strokeStyle = `rgba(255, 200, 152, ${this.stormStrength * 0.26})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        for (let i = 0; i < 16; i++) {
+          const sx = ((this.time * 920 + i * 197) % (w + 260)) - 130;
+          const sy = (i * 93) % h;
+          ctx.moveTo(w - sx, sy);
+          ctx.lineTo(w - sx - 110, sy + 14);
+        }
+        ctx.stroke();
+      }
+    }
+  }
+
+  // Bootstrap once DOM is ready
+  window.addEventListener('DOMContentLoaded', () => {
+    window.marsRoverGame = new MarsRoverGame();
+  });
+})();
