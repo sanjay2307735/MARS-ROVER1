@@ -198,6 +198,9 @@
       this.thrusterFilter = null;
       this.windGain = null;
       this.windFilter = null;
+      this.wheelGain = null;
+      this.wheelFilter = null;
+      this.musicGain = null;
       this.unlocked = false;
     }
 
@@ -269,6 +272,42 @@
         this.windGain.connect(this.master);
         windSrc.start();
 
+        // Wheel gravel roll crunch (active when grounded & moving)
+        const wheelSrc = this.ctx.createBufferSource();
+        wheelSrc.buffer = this.noiseBuffer;
+        wheelSrc.loop = true;
+        this.wheelFilter = this.ctx.createBiquadFilter();
+        this.wheelFilter.type = 'bandpass';
+        this.wheelFilter.frequency.value = 320;
+        this.wheelFilter.Q.value = 1.4;
+        this.wheelGain = this.ctx.createGain();
+        this.wheelGain.gain.value = 0;
+        wheelSrc.connect(this.wheelFilter);
+        this.wheelFilter.connect(this.wheelGain);
+        this.wheelGain.connect(this.master);
+        wheelSrc.start();
+
+        // Atmospheric Mars ambient background music (warm D-minor/sus2 space pad)
+        this.musicGain = this.ctx.createGain();
+        this.musicGain.gain.value = 0.055;
+        const musicFilter = this.ctx.createBiquadFilter();
+        musicFilter.type = 'lowpass';
+        musicFilter.frequency.value = 360;
+        this.musicGain.connect(musicFilter);
+        musicFilter.connect(this.master);
+
+        const padFreqs = [73.42, 110.0, 164.81]; // D2, A2, E3
+        padFreqs.forEach((f, idx) => {
+          const osc = this.ctx.createOscillator();
+          osc.type = idx === 0 ? 'sine' : 'triangle';
+          osc.frequency.value = f;
+          const g = this.ctx.createGain();
+          g.gain.value = idx === 0 ? 0.5 : 0.25;
+          osc.connect(g);
+          g.connect(this.musicGain);
+          osc.start();
+        });
+
         this.unlocked = true;
       } catch (_) {
         // Web Audio unavailable
@@ -293,12 +332,18 @@
       this.playTone(720, 820, 0.032, 'sine', 0.045);
     }
 
-    updateContinuous(speedRatio, isBoosting, stormStrength, active) {
+    updateContinuous(speedRatio, isBoosting, stormStrength, active, grounded = true) {
       if (!this.unlocked || !this.ctx) return;
       const now = this.ctx.currentTime;
       const targetMotor = active ? clamp(speedRatio * 0.14, 0, 0.14) : 0;
       this.motorGain.gain.setTargetAtTime(targetMotor, now, 0.06);
       this.motorOsc.frequency.setTargetAtTime(52 + speedRatio * 125, now, 0.06);
+
+      const targetWheel = active && grounded && speedRatio > 0.04 ? clamp(speedRatio * 0.09, 0, 0.09) : 0;
+      if (this.wheelGain) {
+        this.wheelGain.gain.setTargetAtTime(targetWheel, now, 0.05);
+        this.wheelFilter.frequency.setTargetAtTime(240 + speedRatio * 420, now, 0.06);
+      }
 
       const targetThrust = active && isBoosting ? 0.34 : 0;
       this.thrusterGain.gain.setTargetAtTime(targetThrust, now, 0.04);
@@ -307,6 +352,10 @@
       const targetWind = active ? 0.035 + stormStrength * 0.22 : 0.045;
       this.windGain.gain.setTargetAtTime(targetWind, now, 0.25);
       this.windFilter.frequency.setTargetAtTime(160 + stormStrength * 340, now, 0.3);
+
+      if (this.musicGain) {
+        this.musicGain.gain.setTargetAtTime(active ? 0.065 : 0.045, now, 0.4);
+      }
     }
 
     playTone(freq, endFreq, duration, type = 'sine', gainVal = 0.22, delay = 0) {
@@ -407,6 +456,11 @@
 
     playClick() {
       this.playTone(520, 660, 0.06, 'sine', 0.1);
+    }
+
+    playWarning() {
+      this.playTone(680, 520, 0.11, 'square', 0.09);
+      this.playTone(680, 520, 0.11, 'square', 0.09, 0.14);
     }
   }
 
@@ -2053,6 +2107,7 @@
         if (Math.random() < stormProb) {
           this.stormActive = true;
           this.stormDuration = randRange(7.5, 11.5);
+          this.sound.playWarning();
           this.showBanner('DUST STORM INCOMING — BRACE FOR WIND', 'warn', 3.0);
           this.logComm('Dust storm alert — high headwind.', 'warn');
         } else {
@@ -2375,6 +2430,7 @@
             if (missingSamples > 0 || missingRelics > 0) {
               if (this.extractionLockCooldown <= 0) {
                 this.extractionLockCooldown = 2.6;
+                this.sound.playWarning();
                 const parts = [];
                 if (missingSamples > 0) parts.push(`${missingSamples} SAMPLE${missingSamples > 1 ? 'S' : ''}`);
                 if (missingRelics > 0) parts.push(`${missingRelics} RELIC${missingRelics > 1 ? 'S' : ''}`);
@@ -2426,8 +2482,8 @@
       const maxCamY = groundY - this.height * 0.35;
       this.camera.y = clamp(this.camera.y, minCamY, maxCamY);
 
-      // Sound modulation
-      this.sound.updateContinuous(Math.abs(r.vx) / 480, boosting, this.stormStrength, true);
+      // Sound modulation (motor, wheels, RCS thrusters, wind, music)
+      this.sound.updateContinuous(Math.abs(r.vx) / 480, boosting, this.stormStrength, true, r.grounded);
 
       // Update HUD DOM
       this.updateHUD(cfg, distM);
