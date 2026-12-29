@@ -20,8 +20,10 @@
       this.height = 0;
       this.dpr = 1;
 
-      // Responsive virtual viewport scaling
+      // Responsive virtual viewport scaling + user zoom
       this.viewScale = 1;
+      this.userZoom = 1.0;
+      this.baseViewScale = 1;
       this.viewWidth = this.baseWidth;
       this.viewHeight = this.baseHeight;
 
@@ -72,13 +74,28 @@
       // Compute balanced responsive world zoom factor across mobile, laptop, and ultrawide
       const sx = w / this.baseWidth;
       const sy = h / this.baseHeight;
-      this.viewScale = Math.max(0.68, Math.min(1.28, Math.min(sx, sy)));
+      this.baseViewScale = Math.max(0.68, Math.min(1.28, Math.min(sx, sy)));
+      this.viewScale = this.baseViewScale * this.userZoom;
       this.viewWidth = w / this.viewScale;
       this.viewHeight = h / this.viewScale;
 
       if (typeof this.onResize === 'function') {
         this.onResize(this);
       }
+    }
+
+    setZoom(zoom) {
+      this.userZoom = Math.max(0.75, Math.min(1.45, zoom));
+      this.viewScale = this.baseViewScale * this.userZoom;
+      this.viewWidth = this.width / this.viewScale;
+      this.viewHeight = this.height / this.viewScale;
+      if (typeof this.onResize === 'function') {
+        this.onResize(this);
+      }
+    }
+
+    adjustZoom(delta) {
+      this.setZoom(this.userZoom + delta);
     }
 
     start(onUpdate, onRender) {

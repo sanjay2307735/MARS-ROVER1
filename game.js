@@ -740,6 +740,12 @@
     bindEvents() {
       window.addEventListener('resize', () => this.resize());
 
+      this.canvas.addEventListener('wheel', (e) => {
+        if (this.state !== 'playing' && this.state !== 'paused') return;
+        e.preventDefault();
+        this.engine.adjustZoom(e.deltaY < 0 ? 0.08 : -0.08);
+      }, { passive: false });
+
       window.addEventListener('keydown', (e) => {
         const code = e.code;
         if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(code)) {
@@ -767,6 +773,12 @@
         }
         if (code === 'KeyM') {
           this.toggleMute();
+        }
+        if (code === 'Equal' || code === 'NumpadAdd') {
+          this.engine.adjustZoom(0.08);
+        }
+        if (code === 'Minus' || code === 'NumpadSubtract') {
+          this.engine.adjustZoom(-0.08);
         }
         if (code === 'Tab' && (this.state === 'playing' || this.state === 'paused')) {
           e.preventDefault();
@@ -1205,7 +1217,7 @@
 
       this.rover = this.createRover(120);
       this.ensureWorldGenerated(this.rover.x + 2800);
-      this.camera.x = this.rover.x - this.width * 0.28;
+      this.camera.x = Math.max(0, this.rover.x - this.width * 0.28);
       this.camera.y = this.rover.y - this.height * 0.54;
       this.rebuildRelayMarkers();
     }
@@ -2035,13 +2047,21 @@
       this.updateParticles(dt);
       this.updateDust(dt, this.stormStrength);
 
-      // Camera smooth follow with forward look-ahead
+      // Camera smooth follow with forward look-ahead & strict level boundaries
       const targetLook = clamp(r.vx * 0.44 + 135, 110, 290);
       this.camera.lookAhead = lerp(this.camera.lookAhead, targetLook, dt * 3.2);
       const targetCamX = r.x - this.width * 0.34 + (this.camera.lookAhead - 135);
       const targetCamY = Math.min(r.y - this.height * 0.54, this.terrain.getHeight(r.x) - this.height * 0.62);
       this.camera.x = lerp(this.camera.x, targetCamX, dt * 7);
       this.camera.y = lerp(this.camera.y, targetCamY, dt * 4.5);
+
+      const maxCamX = this.mode === 'campaign'
+        ? Math.max(0, SECTORS.length * SECTOR_LENGTH_PX - this.width + 240)
+        : Infinity;
+      this.camera.x = clamp(this.camera.x, 0, maxCamX);
+      const minCamY = groundY - this.height * 0.92;
+      const maxCamY = groundY - this.height * 0.35;
+      this.camera.y = clamp(this.camera.y, minCamY, maxCamY);
 
       // Sound modulation
       this.sound.updateContinuous(Math.abs(r.vx) / 480, boosting, this.stormStrength, true);
