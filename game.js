@@ -26,13 +26,13 @@
   const SECTORS = [
     {
       index: 0,
-      tag: 'SECTOR 1',
-      code: 'SEC-01',
-      name: 'JEZERO CRATER',
+      tag: 'LEVEL 1',
+      code: 'LVL-01',
+      name: 'FIRST CONTACTS',
       coords: '18.38° N • 77.58° E',
-      sampleGoal: 12,
+      sampleGoal: 10,
       relicGoal: 1,
-      desc: 'Ancient lakebed cleared. Steep canyon walls detected ahead in Valles Marineris.',
+      desc: 'First Contacts complete! Steep canyon walls detected ahead in Valles Marineris.',
       skyTop: '#191326',
       skyMid: '#7d3a2c',
       skyHorizon: '#e59254',
@@ -44,13 +44,13 @@
       terrainMid: '#8f3920',
       terrainDeep: '#3d1512',
       strata: 'rgba(255, 194, 140, 0.14)',
-      amplitude: 1.0,
-      roughness: 1.0,
-      stormChance: 0.22,
+      amplitude: 0.72,
+      roughness: 0.75,
+      stormChance: 0.12,
       meteorRate: 0,
       dustDevilRate: 0.0,
       geyserRate: 0.0,
-      rockDensity: 0.72,
+      rockDensity: 0.55,
     },
     {
       index: 1,
@@ -606,6 +606,7 @@
       this.sectorSamplesStart = 0;
       this.sectorRelicsStart = 0;
       this.objLogged = { traverse: false, samples: false, relics: false };
+      this.tutorialStage = 0;
 
       // Game State
       this.mode = 'campaign'; // 'campaign' | 'endless'
@@ -1216,6 +1217,7 @@
       this.sectorSamplesStart = 0;
       this.sectorRelicsStart = 0;
       this.objLogged = { traverse: false, samples: false, relics: false };
+      this.tutorialStage = 0;
       if (this.ui.commsLog) {
         this.ui.commsLog.innerHTML = '';
         this.logComm('Standing by for surface deploy.', 'info');
@@ -1247,8 +1249,8 @@
       this.keys.right = false;
       this.keys.boost = false;
       this.keys.brake = false;
-      this.showBanner('JEZERO CRATER — DEPLOYMENT COMPLETE', 'info', 2.6);
-      this.logComm('ARES-7 deployed in Jezero Crater.', 'ok');
+      this.showBanner('LEVEL 1: FIRST CONTACTS — USE A/D OR ←/→ TO DRIVE', 'info', 3.4);
+      this.logComm('Level 1: First Contacts — Drive with A/D, collect with E.', 'ok');
       this.engine.resetClock();
     }
 
@@ -1293,6 +1295,7 @@
       this.sectorSamplesStart = this.dataCount;
       this.sectorRelicsStart = this.relicCount;
       this.objLogged = { traverse: false, samples: false, relics: false };
+      this.tutorialStage = 0;
       this.ensureWorldGenerated(startX + 3200);
       this.rebuildRelayMarkers();
 
@@ -1907,27 +1910,29 @@
         if (this.bannerTimer <= 0) this.ui.alertBanner.classList.add('hidden');
       }
 
-      // Periodic Seismic Tremor Event (shakes ground & dislodges rolling rocks ahead)
-      this.seismicTimer -= dt;
-      if (this.seismicTimer <= 0) {
-        this.seismicTimer = randRange(14, 22);
-        this.shake = Math.max(this.shake, 7);
-        this.sound.playImpact(0.32);
-        this.showBanner('SEISMIC TREMOR — WATCH FOR ROLLING ROCKS', 'warn', 2.6);
-        this.logComm('Seismic tremor detected! Falling boulders ahead.', 'warn');
-        const count = this.currentSector >= 1 ? 2 : 1;
-        for (let i = 0; i < count; i++) {
-          const rx = r.x + randRange(520, 880) + i * 160;
-          const rad = randRange(16, 24);
-          this.rollingRocks.push({
-            x: rx,
-            y: this.terrain.getHeight(rx) - rad,
-            vx: -randRange(90, 170),
-            vy: -80,
-            r: rad,
-            rot: 0,
-            dmgCooldown: 0,
-          });
+      // Periodic Seismic Tremor Event (Sector 2+ only, keeping Level 1 beginner-friendly)
+      if (this.currentSector >= 1) {
+        this.seismicTimer -= dt;
+        if (this.seismicTimer <= 0) {
+          this.seismicTimer = randRange(14, 22);
+          this.shake = Math.max(this.shake, 7);
+          this.sound.playImpact(0.32);
+          this.showBanner('SEISMIC TREMOR — WATCH FOR ROLLING ROCKS', 'warn', 2.6);
+          this.logComm('Seismic tremor detected! Falling boulders ahead.', 'warn');
+          const count = 2;
+          for (let i = 0; i < count; i++) {
+            const rx = r.x + randRange(520, 880) + i * 160;
+            const rad = randRange(16, 24);
+            this.rollingRocks.push({
+              x: rx,
+              y: this.terrain.getHeight(rx) - rad,
+              vx: -randRange(90, 170),
+              vy: -80,
+              r: rad,
+              rot: 0,
+              dmgCooldown: 0,
+            });
+          }
         }
       }
 
@@ -2215,6 +2220,23 @@
       if (distM > this.maxDistM) {
         this.score += (distM - this.maxDistM) * 2.0;
         this.maxDistM = distM;
+      }
+
+      // Level 1 (FIRST CONTACTS) beginner-friendly tutorial prompts
+      if (this.currentSector === 0 && this.mode === 'campaign') {
+        if (this.tutorialStage === 0 && distM >= 95) {
+          this.tutorialStage = 1;
+          this.showBanner('PRESS [E] NEAR SAMPLES TO COLLECT RESEARCH DATA', 'info', 3.2);
+          this.logComm('Tip: Press [E] near specimens & capsules.', 'info');
+        } else if (this.tutorialStage === 1 && distM >= 290) {
+          this.tutorialStage = 2;
+          this.showBanner('PRESS [W / SPACE] TO RCS JUMP OVER BOULDERS', 'info', 3.2);
+          this.logComm('Tip: Use [W / Space] to jump over boulders.', 'info');
+        } else if (this.tutorialStage === 2 && distM >= 1260) {
+          this.tutorialStage = 3;
+          this.showBanner('EXTRACTION ZONE AHEAD — REACH THE BEACON!', 'info', 3.4);
+          this.logComm('Extraction Zone ahead at 1500m!', 'ok');
+        }
       }
 
       // Low battery warning / depletion

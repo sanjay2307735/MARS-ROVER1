@@ -272,10 +272,10 @@
         ctx.fill();
 
         // Label
-        ctx.fillStyle = '#f9efe7';
+        ctx.fillStyle = rel.isSectorGate ? '#ffe28a' : '#f9efe7';
         ctx.font = 'bold 10px Segoe UI, sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(rel.isSectorGate ? 'UPLINK GATE' : `${rel.meter}m`, rel.x, y - 114);
+        ctx.fillText(rel.isSectorGate ? 'EXTRACTION ZONE' : `${rel.meter}m`, rel.x, y - 114);
       }
     }
 
