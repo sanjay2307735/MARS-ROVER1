@@ -13,30 +13,56 @@
 
   class ObstacleRenderer {
     drawHazards(ctx, bounds, obstacles, dustDevils, geysers, terrain, time) {
-      // Boulders
+      // Solid Obstacles: Large Boulders, Jagged Rocks & Abandoned Scientific Equipment
       for (let i = 0; i < obstacles.length; i++) {
         const o = obstacles[i];
-        if (o.x < bounds.left - 80 || o.x > bounds.right + 80) continue;
+        if (o.x < bounds.left - 90 || o.x > bounds.right + 90) continue;
         ctx.save();
         ctx.translate(o.x, o.y);
-        ctx.fillStyle = o.hit ? '#542a22' : '#5e291f';
-        ctx.beginPath();
-        ctx.moveTo(-o.r, 4);
-        ctx.lineTo(-o.r * 0.78, -o.r * 0.65);
-        ctx.lineTo(-o.r * 0.15, -o.r * 1.05);
-        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
-        ctx.lineTo(o.r, 4);
-        ctx.closePath();
-        ctx.fill();
 
-        // Sunlit top-right facet
-        ctx.fillStyle = 'rgba(255, 168, 118, 0.22)';
-        ctx.beginPath();
-        ctx.moveTo(-o.r * 0.15, -o.r * 1.05);
-        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
-        ctx.lineTo(o.r * 0.12, -o.r * 0.15);
-        ctx.closePath();
-        ctx.fill();
+        if (o.kind === 'equipment') {
+          // Abandoned Scientific Equipment (derelict lander / sensor rig)
+          ctx.fillStyle = '#2c3542';
+          ctx.strokeStyle = '#8fa3b8';
+          ctx.lineWidth = 1.6;
+          ctx.fillRect(-18, -22, 36, 22);
+          ctx.strokeRect(-18, -22, 36, 22);
+          // Caution stripe
+          ctx.fillStyle = '#f27c42';
+          ctx.fillRect(-17, -9, 34, 4);
+          // Broken solar wing & bent antenna
+          ctx.fillStyle = '#1b3552';
+          ctx.fillRect(-26, -25, 16, 5);
+          ctx.strokeStyle = '#cfd8e3';
+          ctx.beginPath();
+          ctx.moveTo(8, -22);
+          ctx.lineTo(14, -36);
+          ctx.stroke();
+          ctx.fillStyle = Math.sin(time * 3 + o.x) > 0.6 ? '#ff6b6b' : '#4a1b18';
+          ctx.beginPath();
+          ctx.arc(14, -36, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          // Large Boulder or Jagged Surface Rock
+          ctx.fillStyle = o.kind === 'rock' ? '#6d3527' : '#5e291f';
+          ctx.beginPath();
+          ctx.moveTo(-o.r, 4);
+          ctx.lineTo(-o.r * 0.78, -o.r * 0.65);
+          ctx.lineTo(-o.r * 0.15, -o.r * 1.05);
+          ctx.lineTo(o.r * 0.62, -o.r * 0.78);
+          ctx.lineTo(o.r, 4);
+          ctx.closePath();
+          ctx.fill();
+
+          // Sunlit top-right facet
+          ctx.fillStyle = 'rgba(255, 168, 118, 0.24)';
+          ctx.beginPath();
+          ctx.moveTo(-o.r * 0.15, -o.r * 1.05);
+          ctx.lineTo(o.r * 0.62, -o.r * 0.78);
+          ctx.lineTo(o.r * 0.12, -o.r * 0.15);
+          ctx.closePath();
+          ctx.fill();
+        }
         ctx.restore();
       }
 

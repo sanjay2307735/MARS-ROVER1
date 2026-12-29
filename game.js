@@ -1449,19 +1449,38 @@
           });
         }
 
-        // Surface boulders (keep clear of relay pads)
+        // Solid Obstacles: Large Boulders, Jagged Rocks & Abandoned Scientific Equipment (keep clear of relay pads)
         const nearRelay = this.relays.some((r) => Math.abs(r.x - midX) < 260);
-        if (!nearRelay && start > 620 && Math.random() < 0.65 * cfg.rockDensity) {
+        if (!nearRelay && start > 620 && Math.random() < 0.72 * cfg.rockDensity) {
           const bx = randRange(start + 90, end - 90);
-          const size = randRange(18, 30);
-          this.obstacles.push({
-            kind: 'boulder',
-            x: bx,
-            y: this.terrain.getHeight(bx),
-            r: size,
-            seed: Math.random() * 100,
-            hit: false,
-          });
+          const roll = Math.random();
+          if (roll < 0.22) {
+            this.obstacles.push({
+              kind: 'equipment',
+              x: bx,
+              y: this.terrain.getHeight(bx),
+              r: 20,
+              dmgCooldown: 0,
+            });
+          } else if (roll < 0.56) {
+            const size = randRange(12, 18);
+            this.obstacles.push({
+              kind: 'rock',
+              x: bx,
+              y: this.terrain.getHeight(bx),
+              r: size,
+              dmgCooldown: 0,
+            });
+          } else {
+            const size = randRange(22, 34);
+            this.obstacles.push({
+              kind: 'boulder',
+              x: bx,
+              y: this.terrain.getHeight(bx),
+              r: size,
+              dmgCooldown: 0,
+            });
+          }
         }
 
         // Dust Devils (Sector 2+)
@@ -2274,34 +2293,40 @@
     updateObstaclesAndHazards(dt, cfg) {
       const r = this.rover;
 
-      // Boulders (responsive normal-based collision & impulse separation)
+      // Solid Obstacles (always solid — rover cannot pass through or collect)
       for (const o of this.obstacles) {
-        if (o.hit) continue;
+        if (o.dmgCooldown > 0) o.dmgCooldown -= dt;
         const bx = o.x;
-        const by = o.y - o.r * 0.45;
+        const by = o.kind === 'equipment' ? o.y - 12 : o.y - o.r * 0.45;
         const dx = r.x - bx;
         const dy = (r.y + 6) - by;
         const dist = Math.hypot(dx, dy);
         const minDist = o.r + 24;
         if (dist < minDist && dist > 0.001) {
-          o.hit = true;
           const nx = dx / dist;
           const ny = dy / dist;
-          // Separate rover from boulder
+          // Solid overlap separation
           const overlap = minDist - dist;
           r.x += nx * overlap;
           r.y += ny * overlap;
-          // Reflect velocity along collision normal with restitution
+          // Reflect velocity along collision normal
           const vn = r.vx * nx + r.vy * ny;
           if (vn < 0) {
-            const restitution = 0.45;
+            const restitution = o.kind === 'equipment' ? 0.35 : 0.45;
             r.vx -= (1 + restitution) * vn * nx;
             r.vy -= (1 + restitution) * vn * ny;
           }
-          const impactSpeed = Math.abs(vn);
-          const dmg = clamp(8 + impactSpeed * 0.025, 10, 22);
-          this.damageRover(dmg, 'Hull fractured against a Martian boulder.', nx * 95, Math.min(-110, ny * 140));
-          this.spawnBurst(bx, by, '#b85a36', 14, 210);
+          if (o.dmgCooldown <= 0) {
+            o.dmgCooldown = 0.85;
+            const impactSpeed = Math.abs(vn);
+            const baseDmg = o.kind === 'rock' ? 6 : o.kind === 'equipment' ? 12 : 10;
+            const dmg = clamp(baseDmg + impactSpeed * 0.024, baseDmg, 24);
+            const msg = o.kind === 'equipment'
+              ? 'Chassis collided with abandoned scientific equipment.'
+              : 'Hull fractured against a Martian boulder.';
+            this.damageRover(dmg, msg, nx * 85, Math.min(-95, ny * 125));
+            this.spawnBurst(bx, by, o.kind === 'equipment' ? '#9eb0c2' : '#b85a36', 12, 190);
+          }
         }
       }
 
