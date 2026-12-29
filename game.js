@@ -3040,11 +3040,20 @@
         ctx.fill();
       }
 
-      // Storm fog & high-speed wind streaks
+      // Storm fog, reduced visibility vignette & high-speed wind streaks
       const stormVis = this.stormStrength * (this.save.reducedStorms ? 0.45 : 1.0);
       if (stormVis > 0.04) {
         ctx.fillStyle = `rgba(176, 78, 42, ${stormVis * 0.28})`;
         ctx.fillRect(0, 0, w, h);
+
+        // Reduced visibility radial fog during heavy storms
+        if (stormVis > 0.2) {
+          const visGrad = ctx.createRadialGradient(w * 0.42, h * 0.55, Math.min(w, h) * 0.18, w * 0.42, h * 0.55, Math.max(w, h) * 0.72);
+          visGrad.addColorStop(0, 'rgba(28, 10, 8, 0)');
+          visGrad.addColorStop(1, `rgba(28, 10, 8, ${stormVis * 0.58})`);
+          ctx.fillStyle = visGrad;
+          ctx.fillRect(0, 0, w, h);
+        }
 
         ctx.strokeStyle = `rgba(255, 200, 152, ${stormVis * 0.26})`;
         ctx.lineWidth = 1.5;
