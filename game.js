@@ -607,6 +607,7 @@
       this.sectorRelicsStart = 0;
       this.objLogged = { traverse: false, samples: false, relics: false };
       this.tutorialStage = 0;
+      this.extractionLockCooldown = 0;
 
       // Game State
       this.mode = 'campaign'; // 'campaign' | 'endless'
@@ -1218,6 +1219,7 @@
       this.sectorRelicsStart = 0;
       this.objLogged = { traverse: false, samples: false, relics: false };
       this.tutorialStage = 0;
+      this.extractionLockCooldown = 0;
       if (this.ui.commsLog) {
         this.ui.commsLog.innerHTML = '';
         this.logComm('Standing by for surface deploy.', 'info');
@@ -1296,6 +1298,7 @@
       this.sectorRelicsStart = this.relicCount;
       this.objLogged = { traverse: false, samples: false, relics: false };
       this.tutorialStage = 0;
+      this.extractionLockCooldown = 0;
       this.ensureWorldGenerated(startX + 3200);
       this.rebuildRelayMarkers();
 
@@ -1909,6 +1912,9 @@
         this.bannerTimer -= dt;
         if (this.bannerTimer <= 0) this.ui.alertBanner.classList.add('hidden');
       }
+      if (this.extractionLockCooldown > 0) {
+        this.extractionLockCooldown = Math.max(0, this.extractionLockCooldown - dt);
+      }
 
       // Periodic Seismic Tremor Event (Sector 2+ only, keeping Level 1 beginner-friendly)
       if (this.currentSector >= 1) {
@@ -2251,8 +2257,24 @@
       if (this.mode === 'campaign') {
         const gateM = (this.currentSector + 1) * SECTOR_LENGTH_M;
         if (distM >= gateM) {
-          this.triggerSectorClear(SECTORS[this.currentSector]);
-          return;
+          if (this.currentSector === 0) {
+            const secSamples = Math.max(0, this.dataCount - this.sectorSamplesStart);
+            const sampleGoal = cfg.sampleGoal || 10;
+            if (secSamples < sampleGoal) {
+              const remaining = sampleGoal - secSamples;
+              if (this.extractionLockCooldown <= 0) {
+                this.extractionLockCooldown = 2.6;
+                this.showBanner(`EXTRACTION LOCKED — ${remaining} MORE SAMPLE${remaining > 1 ? 'S' : ''} REQUIRED`, 'warn', 2.4);
+                this.logComm(`Extraction locked: collect ${remaining} more sample${remaining > 1 ? 's' : ''}.`, 'warn');
+              }
+            } else {
+              this.triggerSectorClear(SECTORS[this.currentSector]);
+              return;
+            }
+          } else {
+            this.triggerSectorClear(SECTORS[this.currentSector]);
+            return;
+          }
         }
       } else {
         const newSector = Math.floor(distM / SECTOR_LENGTH_M);
@@ -2741,7 +2763,10 @@
         this.ui.objTraverseFill.style.width = `${clamp((secDist / SECTOR_LENGTH_M) * 100, 0, 100)}%`;
 
         this.ui.objSamples.classList.toggle('done', d2);
-        this.ui.objSamplesVal.textContent = `${Math.min(secSamples, sampleGoal)} / ${sampleGoal}`;
+        const remSamples = Math.max(0, sampleGoal - secSamples);
+        this.ui.objSamplesVal.textContent = d2
+          ? `${sampleGoal} / ${sampleGoal} ✓`
+          : `${secSamples} / ${sampleGoal} (${remSamples} left)`;
         this.ui.objSamplesFill.style.width = `${clamp((secSamples / sampleGoal) * 100, 0, 100)}%`;
 
         this.ui.objRelics.classList.toggle('done', d3);
