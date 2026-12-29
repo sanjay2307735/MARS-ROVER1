@@ -635,6 +635,7 @@
       this.particles = [];
       this.floatingTexts = [];
       this.scanWaves = [];
+      this.collectionAnims = [];
       this.collectibles = [];
       this.obstacles = [];
       this.relays = [];
@@ -1179,6 +1180,7 @@
       this.particles = [];
       this.floatingTexts = [];
       this.scanWaves = [];
+      this.collectionAnims = [];
       this.collectibles = [];
       this.obstacles = [];
       this.relays = [];
@@ -1377,6 +1379,33 @@
               });
             }
           }
+        }
+
+        // Rock Specimens (surface geological samples)
+        if (start > 420 && Math.random() < 0.68) {
+          const sx = randRange(start + 75, end - 75);
+          this.collectibles.push({
+            kind: 'specimen',
+            tier: 2,
+            x: sx,
+            y: this.terrain.getHeight(sx) - 24,
+            bob: Math.random() * Math.PI * 2,
+            collected: false,
+          });
+        }
+
+        // Scientific Data Capsules (elevated or ridge drops)
+        if (start > 520 && Math.random() < 0.45) {
+          const dx = randRange(start + 90, end - 90);
+          const arcH = Math.random() < 0.5 ? 58 : 30;
+          this.collectibles.push({
+            kind: 'capsule',
+            tier: 3,
+            x: dx,
+            y: this.terrain.getHeight(dx) - arcH,
+            bob: Math.random() * Math.PI * 2,
+            collected: false,
+          });
         }
 
         // Solar battery or Repair kit
@@ -2109,9 +2138,32 @@
             this.combo = Math.min(8, this.combo + (c.tier >= 2 ? 1 : 0));
             this.comboTimer = 3.2;
             const col = c.tier === 3 ? '#d896ff' : c.tier === 2 ? '#ffd166' : '#7ef9ff';
+            this.collectionAnims.push({ x: c.x, y: c.y, color: col, life: 0.38, maxLife: 0.38 });
             this.sound.playPickup(c.tier, this.combo);
             this.spawnBurst(c.x, c.y, col, 10, 160);
             this.addFloatingText(c.x, c.y - 16, `+${pts}`, col, c.tier === 3 ? 16 : 13);
+          } else if (c.kind === 'specimen') {
+            this.dataCount += 2;
+            const pts = 160 * this.combo;
+            this.score += pts;
+            this.combo = Math.min(8, this.combo + 1);
+            this.comboTimer = 3.4;
+            this.collectionAnims.push({ x: c.x, y: c.y, color: '#ffbe78', life: 0.42, maxLife: 0.42 });
+            this.sound.playPickup(2, this.combo);
+            this.spawnBurst(c.x, c.y, '#ffbe78', 12, 170);
+            this.addFloatingText(c.x, c.y - 18, `+${pts} SPECIMEN`, '#ffbe78', 14);
+          } else if (c.kind === 'capsule') {
+            this.dataCount += 3;
+            const pts = 280 * this.combo;
+            this.score += pts;
+            r.battery = Math.min(100, r.battery + 10);
+            this.combo = Math.min(8, this.combo + 1);
+            this.comboTimer = 3.6;
+            this.collectionAnims.push({ x: c.x, y: c.y, color: '#4de8f4', life: 0.45, maxLife: 0.45 });
+            this.sound.playPickup(3, this.combo);
+            this.spawnBurst(c.x, c.y, '#4de8f4', 15, 190);
+            this.addFloatingText(c.x, c.y - 20, `+${pts} DATA CAPSULE`, '#7ef9ff', 15);
+            this.logComm('Scientific data capsule secured (+3 samples).', 'info');
           } else if (c.kind === 'battery') {
             r.battery = Math.min(100, r.battery + 30);
             r.boost = Math.min(100, r.boost + 35);
@@ -2134,6 +2186,12 @@
             this.addFloatingText(c.x, c.y - 24, `RELIC! +${pts}`, '#a8fbff', 18);
             this.logComm('Ancient Martian relic recovered!', 'ok');
           }
+        }
+      }
+      for (let i = this.collectionAnims.length - 1; i >= 0; i--) {
+        this.collectionAnims[i].life -= dt;
+        if (this.collectionAnims[i].life <= 0) {
+          this.collectionAnims.splice(i, 1);
         }
       }
     }
@@ -2517,6 +2575,7 @@
       );
 
       this.collectibleRenderer.drawCollectibles(ctx, bounds, this.collectibles, this.time);
+      this.collectibleRenderer.drawCollectionAnims(ctx, this.collectionAnims);
       this.collectibleRenderer.drawScanWaves(ctx, this.scanWaves);
 
       this.roverRenderer.draw(ctx, this.rover, this.time, this.stormStrength);

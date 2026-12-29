@@ -19,6 +19,10 @@
 
         if (c.kind === 'crystal') {
           this.drawCrystal(ctx, c.tier);
+        } else if (c.kind === 'specimen') {
+          this.drawSpecimen(ctx, time);
+        } else if (c.kind === 'capsule') {
+          this.drawCapsule(ctx, time);
         } else if (c.kind === 'battery') {
           this.drawBattery(ctx);
         } else if (c.kind === 'repair') {
@@ -57,6 +61,73 @@
       ctx.lineTo(-3, -2);
       ctx.closePath();
       ctx.fill();
+    }
+
+    drawSpecimen(ctx, time) {
+      // Glowing Martian rock specimen with containment ring
+      ctx.fillStyle = 'rgba(255, 146, 72, 0.22)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 20, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.strokeStyle = 'rgba(255, 196, 128, 0.55)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, 15, 7, Math.sin(time * 2) * 0.2, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#c85a32';
+      ctx.strokeStyle = '#ffbe78';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(-9, 6);
+      ctx.lineTo(-10, -3);
+      ctx.lineTo(-2, -10);
+      ctx.lineTo(8, -6);
+      ctx.lineTo(10, 5);
+      ctx.lineTo(1, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Mineral vein highlight
+      ctx.fillStyle = '#ffd166';
+      ctx.beginPath();
+      ctx.arc(-2, -2, 2.2, 0, Math.PI * 2);
+      ctx.arc(4, 2, 1.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    drawCapsule(ctx, time) {
+      // Scientific data capsule with blinking telemetry LED
+      ctx.fillStyle = 'rgba(77, 232, 244, 0.24)';
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.save();
+      ctx.rotate(-0.25 + Math.sin(time * 2.4) * 0.08);
+      ctx.fillStyle = '#e4edf5';
+      ctx.strokeStyle = '#4de8f4';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(-8, -12, 16, 24, 6);
+      } else {
+        ctx.rect(-8, -12, 16, 24);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      // Orange/cyan data band
+      ctx.fillStyle = '#f27c42';
+      ctx.fillRect(-7, -3, 14, 6);
+      // Blinking telemetry LED
+      ctx.fillStyle = Math.sin(time * 8) > 0 ? '#4de8f4' : '#185a68';
+      ctx.beginPath();
+      ctx.arc(0, -7.5, 2.1, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     drawBattery(ctx) {
@@ -129,6 +200,34 @@
       ctx.fillStyle = '#7ef9ff';
       ctx.rotate(Math.PI / 4);
       ctx.fillRect(-7, -7, 14, 14);
+    }
+
+    drawCollectionAnims(ctx, anims) {
+      for (let i = 0; i < anims.length; i++) {
+        const a = anims[i];
+        const t = 1 - a.life / a.maxLife;
+        const alpha = 1 - t;
+        const scale = 1 + t * 0.9;
+        const ringR = 14 + t * 34;
+
+        ctx.save();
+        ctx.translate(a.x, a.y - t * 24);
+        ctx.globalAlpha = alpha * 0.85;
+
+        ctx.strokeStyle = a.color;
+        ctx.lineWidth = 2.5 * (1 - t * 0.5);
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, 0, Math.PI * 2);
+        ctx.stroke();
+
+        ctx.fillStyle = a.color;
+        ctx.globalAlpha = alpha * 0.35;
+        ctx.beginPath();
+        ctx.arc(0, 0, 12 * scale, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.restore();
+      }
     }
 
     drawScanWaves(ctx, scanWaves) {
