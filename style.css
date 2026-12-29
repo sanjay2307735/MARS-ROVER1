@@ -418,6 +418,13 @@ html, body {
 
 .distance-readout #dist-val { color: var(--text-main); }
 .distance-readout #speed-val { color: var(--cyan); }
+.distance-readout .hud-status {
+  color: var(--mars-amber);
+  letter-spacing: 0.06em;
+  font-size: 10px;
+}
+.distance-readout .hud-status.ready { color: var(--success); }
+.distance-readout .hud-status.warn { color: var(--danger); }
 
 /* HUD Right */
 .hud-right {

@@ -543,6 +543,8 @@
         speedVal: document.getElementById('speed-val'),
         goalVal: document.getElementById('goal-val'),
         scoreVal: document.getElementById('score-val'),
+        hudTimer: document.getElementById('hud-timer'),
+        hudMissionStatus: document.getElementById('hud-mission-status'),
         dataVal: document.getElementById('data-val'),
         comboBadge: document.getElementById('combo-badge'),
         scanBtnHud: document.getElementById('btn-scan-hud'),
@@ -2802,6 +2804,33 @@
 
       this.ui.scoreVal.textContent = Math.floor(this.score).toLocaleString();
       this.ui.dataVal.textContent = String(this.dataCount);
+      if (this.ui.hudTimer) {
+        const totalSec = Math.floor(this.missionElapsed);
+        const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+        const ss = String(totalSec % 60).padStart(2, '0');
+        this.ui.hudTimer.textContent = `${mm}:${ss}`;
+      }
+      if (this.ui.hudMissionStatus) {
+        const secDist = clamp(distM - sectorStartM, 0, SECTOR_LENGTH_M);
+        const secSamples = Math.max(0, this.dataCount - this.sectorSamplesStart);
+        const secRelics = Math.max(0, this.relicCount - this.sectorRelicsStart);
+        const sGoal = cfg.sampleGoal || 15;
+        const rGoal = cfg.relicGoal || 1;
+        const doneCount = (secDist >= SECTOR_LENGTH_M ? 1 : 0) + (secSamples >= sGoal ? 1 : 0) + (secRelics >= rGoal ? 1 : 0);
+        if (hullPct <= 28) {
+          this.ui.hudMissionStatus.textContent = `OBJ ${doneCount}/3 • LOW HULL`;
+          this.ui.hudMissionStatus.className = 'hud-status warn';
+        } else if (this.stormActive) {
+          this.ui.hudMissionStatus.textContent = `OBJ ${doneCount}/3 • STORM`;
+          this.ui.hudMissionStatus.className = 'hud-status warn';
+        } else if (secSamples >= sGoal && (this.currentSector === 0 || secRelics >= rGoal)) {
+          this.ui.hudMissionStatus.textContent = `OBJ ${doneCount}/3 • EXTRACT READY`;
+          this.ui.hudMissionStatus.className = 'hud-status ready';
+        } else {
+          this.ui.hudMissionStatus.textContent = `OBJ ${doneCount}/3 • ACTIVE`;
+          this.ui.hudMissionStatus.className = 'hud-status';
+        }
+      }
       if (this.ui.fpsVal) {
         this.ui.fpsVal.textContent = `${this.engine.fps} FPS`;
       }

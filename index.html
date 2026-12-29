@@ -85,6 +85,7 @@
           </div>
           <div class="distance-readout">
             <span id="dist-val">0m</span>
+            <span id="hud-mission-status" class="hud-status">OBJ 0/3 • ACTIVE</span>
             <span id="speed-val">0.0 m/s</span>
             <span id="goal-val">/ 1500m</span>
           </div>
@@ -93,6 +94,10 @@
 
       <div class="hud-right">
         <div class="stat-cluster">
+          <div class="stat-chip timer-chip" title="Mission Elapsed Time">
+            <span class="stat-label">TIME</span>
+            <span id="hud-timer" class="stat-num">00:00</span>
+          </div>
           <div class="stat-chip score-chip">
             <span class="stat-label">SCORE</span>
             <span id="score-val" class="stat-num">0</span>
