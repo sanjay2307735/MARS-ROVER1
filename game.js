@@ -604,7 +604,10 @@
         tutBody: document.getElementById('tut-body'),
         btnTutNext: document.getElementById('btn-tut-next'),
         btnTutDismiss: document.getElementById('btn-tut-dismiss'),
+        minimapWrap: document.getElementById('minimap-wrap'),
+        minimapCanvas: document.getElementById('minimapCanvas'),
       };
+      this.minimapCtx = this.ui.minimapCanvas ? this.ui.minimapCanvas.getContext('2d') : null;
 
       this.currentMenuView = 'home';
       this.isLaunching = false;
@@ -1250,6 +1253,9 @@
       this.ui.missionPanel.classList.toggle('hidden', !this.missionPanelOpen);
       this.ui.btnMissionToggle.classList.toggle('active', this.missionPanelOpen);
       this.ui.btnMissionToggle.setAttribute('aria-expanded', String(this.missionPanelOpen));
+      if (this.ui.minimapWrap) {
+        this.ui.minimapWrap.classList.toggle('panel-open', this.missionPanelOpen);
+      }
     }
 
     logComm(message, kind = 'info') {
@@ -1334,6 +1340,7 @@
       this.ui.screenSector.classList.add('hidden');
       this.ui.screenGameover.classList.add('hidden');
       this.ui.hud.classList.remove('hidden');
+      if (this.ui.minimapWrap) this.ui.minimapWrap.classList.remove('hidden');
       this.toggleMissionPanel(window.innerWidth >= 1080);
       if (window.matchMedia && window.matchMedia('(hover: none) and (pointer: coarse)').matches) {
         this.ui.touchControls.classList.add('active-touch');
@@ -1356,6 +1363,7 @@
       this.resetWorld(true);
       this.ui.hud.classList.add('hidden');
       this.ui.missionPanel.classList.add('hidden');
+      if (this.ui.minimapWrap) this.ui.minimapWrap.classList.add('hidden');
       if (this.ui.tutorialCard) this.ui.tutorialCard.classList.add('hidden');
       this.ui.touchControls.classList.add('hidden');
       this.ui.screenPause.classList.add('hidden');
@@ -3031,6 +3039,136 @@
         ctx.fillStyle = vig;
         ctx.fillRect(0, 0, w, h);
       }
+
+      if (this.state === 'playing' || this.state === 'paused') {
+        this.renderMinimap();
+      }
+    }
+
+    renderMinimap() {
+      const mctx = this.minimapCtx;
+      const canvas = this.ui.minimapCanvas;
+      if (!mctx || !canvas) return;
+      const mw = canvas.width;
+      const mh = canvas.height;
+      const r = this.rover;
+      const minX = r.x - 850;
+      const maxX = r.x + 1550;
+      const span = maxX - minX;
+      const toMX = (wx) => ((wx - minX) / span) * mw;
+      const toMY = (wy) => clamp(((wy - 220) / 440) * mh, 4, mh - 4);
+
+      mctx.clearRect(0, 0, mw, mh);
+
+      // Subtle radar grid
+      mctx.strokeStyle = 'rgba(255, 118, 56, 0.14)';
+      mctx.lineWidth = 1;
+      mctx.beginPath();
+      mctx.moveTo(0, mh * 0.5);
+      mctx.lineTo(mw, mh * 0.5);
+      mctx.moveTo(mw * 0.35, 0);
+      mctx.lineTo(mw * 0.35, mh);
+      mctx.stroke();
+
+      // Terrain silhouette
+      mctx.beginPath();
+      mctx.moveTo(0, mh);
+      for (let px = 0; px <= mw; px += 6) {
+        const wx = minX + (px / mw) * span;
+        mctx.lineTo(px, toMY(this.terrain.getHeight(wx)));
+      }
+      mctx.lineTo(mw, mh);
+      mctx.closePath();
+      mctx.fillStyle = 'rgba(189, 76, 44, 0.38)';
+      mctx.fill();
+      mctx.strokeStyle = 'rgba(255, 168, 112, 0.65)';
+      mctx.lineWidth = 1.2;
+      mctx.stroke();
+
+      // Map boundaries (left deployment wall & campaign end)
+      if (60 >= minX && 60 <= maxX) {
+        const bx = toMX(60);
+        mctx.strokeStyle = '#ff5252';
+        mctx.lineWidth = 2;
+        mctx.beginPath();
+        mctx.moveTo(bx, 0);
+        mctx.lineTo(bx, mh);
+        mctx.stroke();
+      }
+      if (this.mode === 'campaign') {
+        const endX = SECTORS.length * SECTOR_LENGTH_PX;
+        if (endX >= minX && endX <= maxX) {
+          const ex = toMX(endX);
+          mctx.strokeStyle = '#ffd166';
+          mctx.lineWidth = 2;
+          mctx.beginPath();
+          mctx.moveTo(ex, 0);
+          mctx.lineTo(ex, mh);
+          mctx.stroke();
+        }
+      }
+
+      // Extraction points & Comm Relays
+      for (const rel of this.relays) {
+        if (rel.x < minX || rel.x > maxX) continue;
+        const rx = toMX(rel.x);
+        const ry = toMY(rel.y);
+        mctx.strokeStyle = rel.isSectorGate ? '#ffd166' : '#4bf0a0';
+        mctx.lineWidth = rel.isSectorGate ? 2 : 1.4;
+        mctx.beginPath();
+        mctx.moveTo(rx, ry);
+        mctx.lineTo(rx, Math.max(4, ry - (rel.isSectorGate ? 28 : 16)));
+        mctx.stroke();
+      }
+
+      // Research samples (crystals, specimens, capsules, relics)
+      for (const c of this.collectibles) {
+        if (c.collected || c.x < minX || c.x > maxX) continue;
+        if (c.kind === 'battery' || c.kind === 'repair') continue;
+        mctx.fillStyle = c.kind === 'relic' ? '#ffd166' : '#4de8f4';
+        mctx.fillRect(toMX(c.x) - 1.5, toMY(c.y) - 1.5, 3, 3);
+      }
+
+      // Static obstacles
+      mctx.fillStyle = '#ff9f43';
+      for (const o of this.obstacles) {
+        if (o.x < minX || o.x > maxX) continue;
+        mctx.fillRect(toMX(o.x) - 2, toMY(o.y) - 4, 4, 4);
+      }
+
+      // Dynamic hazards (rolling rocks, dust devils, geysers, meteors)
+      mctx.fillStyle = '#ff4757';
+      for (const rr of this.rollingRocks) {
+        if (rr.x < minX || rr.x > maxX) continue;
+        mctx.beginPath();
+        mctx.arc(toMX(rr.x), toMY(rr.y), 2.5, 0, Math.PI * 2);
+        mctx.fill();
+      }
+      for (const d of this.dustDevils) {
+        if (d.x < minX || d.x > maxX) continue;
+        mctx.fillRect(toMX(d.x) - 1.5, toMY(this.terrain.getHeight(d.x)) - 10, 3, 10);
+      }
+      for (const g of this.geysers) {
+        if (g.x < minX || g.x > maxX) continue;
+        mctx.fillRect(toMX(g.x) - 2, toMY(g.y) - 3, 4, 3);
+      }
+      for (const m of this.meteors) {
+        if (m.x < minX || m.x > maxX) continue;
+        mctx.beginPath();
+        mctx.arc(toMX(m.x), toMY(m.y), 2.5, 0, Math.PI * 2);
+        mctx.fill();
+      }
+
+      // Rover position marker
+      const rmx = toMX(r.x);
+      const rmy = toMY(r.y);
+      mctx.fillStyle = '#ffffff';
+      mctx.strokeStyle = '#ff6a2b';
+      mctx.lineWidth = 1.6;
+      mctx.beginPath();
+      mctx.arc(rmx, rmy, 4, 0, Math.PI * 2);
+      mctx.fill();
+      mctx.stroke();
     }
     drawParticles(ctx) {
       for (const p of this.particles) {

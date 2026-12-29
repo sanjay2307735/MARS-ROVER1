@@ -1594,6 +1594,72 @@ kbd {
   }
 }
 
+/* ==================== Live Tactical Mini-Map ==================== */
+.minimap-wrap {
+  position: absolute;
+  right: 18px;
+  bottom: 18px;
+  width: 248px;
+  z-index: 11;
+  background: rgba(14, 7, 10, 0.86);
+  border: 1px solid var(--border-ember);
+  border-top: 2px solid var(--mars-orange);
+  clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px));
+  backdrop-filter: blur(10px);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  pointer-events: none;
+  transition: right 0.25s ease;
+}
+
+.minimap-wrap.panel-open {
+  right: 316px;
+}
+
+.minimap-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 4px 8px;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--mars-amber);
+  border-bottom: 1px solid rgba(255, 118, 56, 0.2);
+}
+
+.minimap-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-dim);
+  font-size: 8px;
+}
+
+.leg-dot {
+  display: inline-block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+}
+.leg-dot.sample { background: var(--cyan); }
+.leg-dot.obs { background: #ff9f43; }
+.leg-dot.haz { background: #ff4757; }
+.leg-dot.ext { background: var(--gold); }
+
+#minimapCanvas {
+  display: block;
+  width: 100%;
+  height: 76px;
+}
+
+@media (max-width: 1080px) {
+  .minimap-wrap,
+  .minimap-wrap.panel-open {
+    display: none !important;
+  }
+}
+
 /* ==================== Animated Main Menu Backdrop ==================== */
 .menu-overlay {
   overflow: hidden;
