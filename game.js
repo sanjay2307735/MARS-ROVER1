@@ -54,13 +54,13 @@
     },
     {
       index: 1,
-      tag: 'SECTOR 2',
-      code: 'SEC-02',
-      name: 'VALLES MARINERIS',
+      tag: 'LEVEL 2',
+      code: 'LVL-02',
+      name: 'STORM FRONT',
       coords: '13.90° S • 59.20° W',
-      sampleGoal: 20,
+      sampleGoal: 18,
       relicGoal: 2,
-      desc: 'Canyon crossing confirmed. Prepare for dusk storms and volcanic vents on Olympus Mons.',
+      desc: 'Storm Front conquered! Prepare for volcanic vents on Olympus Mons Ridge.',
       skyTop: '#1a0c1b',
       skyMid: '#682124',
       skyHorizon: '#cf643c',
@@ -72,13 +72,13 @@
       terrainMid: '#732419',
       terrainDeep: '#2e0d0f',
       strata: 'rgba(255, 150, 110, 0.12)',
-      amplitude: 1.32,
-      roughness: 1.25,
-      stormChance: 0.45,
-      meteorRate: 0.28,
-      dustDevilRate: 0.45,
+      amplitude: 1.45,
+      roughness: 1.38,
+      stormChance: 0.58,
+      meteorRate: 0.34,
+      dustDevilRate: 0.55,
       geyserRate: 0.0,
-      rockDensity: 1.0,
+      rockDensity: 1.15,
     },
     {
       index: 2,
@@ -2354,15 +2354,22 @@
       if (this.mode === 'campaign') {
         const gateM = (this.currentSector + 1) * SECTOR_LENGTH_M;
         if (distM >= gateM) {
-          if (this.currentSector === 0) {
+          if (this.currentSector === 0 || this.currentSector === 1) {
             const secSamples = Math.max(0, this.dataCount - this.sectorSamplesStart);
+            const secRelics = Math.max(0, this.relicCount - this.sectorRelicsStart);
             const sampleGoal = cfg.sampleGoal || 10;
-            if (secSamples < sampleGoal) {
-              const remaining = sampleGoal - secSamples;
+            const relicGoal = this.currentSector === 1 ? (cfg.relicGoal || 2) : 0;
+            const missingSamples = Math.max(0, sampleGoal - secSamples);
+            const missingRelics = Math.max(0, relicGoal - secRelics);
+
+            if (missingSamples > 0 || missingRelics > 0) {
               if (this.extractionLockCooldown <= 0) {
                 this.extractionLockCooldown = 2.6;
-                this.showBanner(`EXTRACTION LOCKED — ${remaining} MORE SAMPLE${remaining > 1 ? 'S' : ''} REQUIRED`, 'warn', 2.4);
-                this.logComm(`Extraction locked: collect ${remaining} more sample${remaining > 1 ? 's' : ''}.`, 'warn');
+                const parts = [];
+                if (missingSamples > 0) parts.push(`${missingSamples} SAMPLE${missingSamples > 1 ? 'S' : ''}`);
+                if (missingRelics > 0) parts.push(`${missingRelics} RELIC${missingRelics > 1 ? 'S' : ''}`);
+                this.showBanner(`EXTRACTION LOCKED — NEED ${parts.join(' & ')}`, 'warn', 2.4);
+                this.logComm(`Extraction locked: need ${parts.join(' & ').toLowerCase()}.`, 'warn');
               }
             } else {
               this.triggerSectorClear(SECTORS[this.currentSector]);
@@ -2867,7 +2874,10 @@
         this.ui.objSamplesFill.style.width = `${clamp((secSamples / sampleGoal) * 100, 0, 100)}%`;
 
         this.ui.objRelics.classList.toggle('done', d3);
-        this.ui.objRelicsVal.textContent = `${Math.min(secRelics, relicGoal)} / ${relicGoal}`;
+        const remRelics = Math.max(0, relicGoal - secRelics);
+        this.ui.objRelicsVal.textContent = d3
+          ? `${relicGoal} / ${relicGoal} ✓`
+          : `${secRelics} / ${relicGoal} (${remRelics} left)`;
         this.ui.objRelicsFill.style.width = `${clamp((secRelics / relicGoal) * 100, 0, 100)}%`;
 
         if (d2 && !this.objLogged.samples) {
