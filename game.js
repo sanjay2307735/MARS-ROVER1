@@ -150,6 +150,7 @@
       difficulty: 'standard',
       reducedStorms: false,
       scanlines: true,
+      tutorialDismissed: false,
     };
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -168,6 +169,7 @@
         difficulty: diff,
         reducedStorms: Boolean(parsed.reducedStorms),
         scanlines: parsed.scanlines === undefined ? true : Boolean(parsed.scanlines),
+        tutorialDismissed: Boolean(parsed.tutorialDismissed),
       };
     } catch (_) {
       return defaults;
@@ -594,6 +596,12 @@
         setScanlinesToggle: document.getElementById('set-scanlines-toggle'),
         btnResetRecords: document.getElementById('btn-reset-records'),
         fpsVal: document.getElementById('fps-val'),
+        tutorialCard: document.getElementById('tutorial-card'),
+        tutStepTag: document.getElementById('tut-step-tag'),
+        tutTitle: document.getElementById('tut-title'),
+        tutBody: document.getElementById('tut-body'),
+        btnTutNext: document.getElementById('btn-tut-next'),
+        btnTutDismiss: document.getElementById('btn-tut-dismiss'),
       };
 
       this.currentMenuView = 'home';
@@ -945,6 +953,11 @@
         this.togglePause();
       });
 
+      document.getElementById('btn-replay-tutorial').addEventListener('click', () => {
+        this.sound.playClick();
+        this.replayTutorial();
+      });
+
       document.getElementById('btn-restart-pause').addEventListener('click', () => {
         this.sound.playClick();
         this.startNewRun();
@@ -994,6 +1007,16 @@
       this.ui.btnMissionClose.addEventListener('click', () => {
         this.sound.playClick();
         this.toggleMissionPanel(false);
+      });
+
+      this.ui.btnTutNext.addEventListener('click', () => {
+        this.sound.playClick();
+        this.advanceTutorialCard();
+      });
+
+      this.ui.btnTutDismiss.addEventListener('click', () => {
+        this.sound.playClick();
+        this.dismissTutorial();
       });
 
       // Touch buttons
@@ -1153,6 +1176,73 @@
       this.ui.alertBanner.className = `alert-banner ${kind}`;
     }
 
+    showTutorialStep(stepIdx) {
+      if (!this.ui.tutorialCard || this.save.tutorialDismissed) return;
+      const steps = [
+        {
+          tag: 'TUTORIAL 1/4',
+          title: 'ROVER MOVEMENT',
+          body: 'Use A / D or ← / → to drive forward and reverse. Hold S / ↓ to brake smoothly.',
+          btn: 'NEXT →',
+        },
+        {
+          tag: 'TUTORIAL 2/4',
+          title: 'NAVIGATION & RCS',
+          body: 'Press W, ↑, or Space to fire RCS thrusters and jump over boulders and craters.',
+          btn: 'NEXT →',
+        },
+        {
+          tag: 'TUTORIAL 3/4',
+          title: 'SAMPLE COLLECTION',
+          body: 'Drive over crystals or press E near rock specimens & data capsules to collect 10 samples.',
+          btn: 'NEXT →',
+        },
+        {
+          tag: 'TUTORIAL 4/4',
+          title: 'EXTRACTION ZONE',
+          body: 'Follow the top progress bar to the 1500m Extraction Zone once your sample quota is met.',
+          btn: 'GOT IT ✓',
+        },
+      ];
+      if (stepIdx >= steps.length) {
+        this.dismissTutorial(false);
+        return;
+      }
+      this.tutorialCardStep = stepIdx;
+      const s = steps[stepIdx];
+      this.ui.tutStepTag.textContent = s.tag;
+      this.ui.tutTitle.textContent = s.title;
+      this.ui.tutBody.textContent = s.body;
+      this.ui.btnTutNext.textContent = s.btn;
+      this.ui.tutorialCard.classList.remove('hidden');
+    }
+
+    advanceTutorialCard() {
+      this.showTutorialStep((this.tutorialCardStep || 0) + 1);
+    }
+
+    dismissTutorial(persist = true) {
+      if (this.ui.tutorialCard) {
+        this.ui.tutorialCard.classList.add('hidden');
+      }
+      if (persist) {
+        this.save.tutorialDismissed = true;
+        writeSave(this.save);
+      }
+    }
+
+    replayTutorial() {
+      this.save.tutorialDismissed = false;
+      writeSave(this.save);
+      this.tutorialStage = 0;
+      if (this.state === 'paused') {
+        this.state = 'playing';
+        this.ui.screenPause.classList.add('hidden');
+        this.engine.resetClock();
+      }
+      this.showTutorialStep(0);
+    }
+
     toggleMissionPanel(forceState) {
       this.missionPanelOpen = typeof forceState === 'boolean' ? forceState : !this.missionPanelOpen;
       this.ui.missionPanel.classList.toggle('hidden', !this.missionPanelOpen);
@@ -1253,6 +1343,9 @@
       this.keys.brake = false;
       this.showBanner('LEVEL 1: FIRST CONTACTS — USE A/D OR ←/→ TO DRIVE', 'info', 3.4);
       this.logComm('Level 1: First Contacts — Drive with A/D, collect with E.', 'ok');
+      if (!this.save.tutorialDismissed) {
+        this.showTutorialStep(0);
+      }
       this.engine.resetClock();
     }
 
@@ -1261,6 +1354,7 @@
       this.resetWorld(true);
       this.ui.hud.classList.add('hidden');
       this.ui.missionPanel.classList.add('hidden');
+      if (this.ui.tutorialCard) this.ui.tutorialCard.classList.add('hidden');
       this.ui.touchControls.classList.add('hidden');
       this.ui.screenPause.classList.add('hidden');
       this.ui.screenSector.classList.add('hidden');
@@ -2234,14 +2328,17 @@
           this.tutorialStage = 1;
           this.showBanner('PRESS [E] NEAR SAMPLES TO COLLECT RESEARCH DATA', 'info', 3.2);
           this.logComm('Tip: Press [E] near specimens & capsules.', 'info');
+          if (!this.save.tutorialDismissed && this.tutorialCardStep < 2) this.showTutorialStep(2);
         } else if (this.tutorialStage === 1 && distM >= 290) {
           this.tutorialStage = 2;
           this.showBanner('PRESS [W / SPACE] TO RCS JUMP OVER BOULDERS', 'info', 3.2);
           this.logComm('Tip: Use [W / Space] to jump over boulders.', 'info');
+          if (!this.save.tutorialDismissed && this.tutorialCardStep < 1) this.showTutorialStep(1);
         } else if (this.tutorialStage === 2 && distM >= 1260) {
           this.tutorialStage = 3;
           this.showBanner('EXTRACTION ZONE AHEAD — REACH THE BEACON!', 'info', 3.4);
           this.logComm('Extraction Zone ahead at 1500m!', 'ok');
+          if (!this.save.tutorialDismissed) this.showTutorialStep(3);
         }
       }
 

@@ -227,6 +227,19 @@
     <!-- Dynamic Status Banner (Storm / Flip / Low Battery) -->
     <div id="alert-banner" class="alert-banner hidden" role="status"></div>
 
+    <!-- Interactive Contextual Tutorial Card (First Mission) -->
+    <div id="tutorial-card" class="tutorial-card hidden" role="region" aria-label="Interactive mission tutorial">
+      <div class="tut-head">
+        <span id="tut-step-tag" class="tut-step">TUTORIAL 1/4</span>
+        <button id="btn-tut-dismiss" class="tut-dismiss" type="button" title="Dismiss Tutorial">DISMISS ✕</button>
+      </div>
+      <div id="tut-title" class="tut-title">ROVER MOVEMENT</div>
+      <p id="tut-body" class="tut-body">Use A / D or ← / → to drive. Hold S / ↓ to brake smoothly.</p>
+      <div class="tut-foot">
+        <button id="btn-tut-next" class="tut-next" type="button">NEXT →</button>
+      </div>
+    </div>
+
     <!-- Animated Mars Rover Main Menu (Home / Settings / Credits) -->
     <section id="screen-start" class="overlay menu-overlay">
       <!-- Attractive Animated Atmospheric Backdrop -->
@@ -449,6 +462,7 @@
         <h2>PAUSED</h2>
         <div class="panel-actions">
           <button id="btn-resume" class="primary-btn">RESUME MISSION</button>
+          <button id="btn-replay-tutorial" class="secondary-btn">REPLAY TUTORIAL</button>
           <button id="btn-restart-pause" class="secondary-btn">RESTART RUN</button>
           <button id="btn-menu-pause" class="ghost-btn">ABORT TO MENU</button>
         </div>

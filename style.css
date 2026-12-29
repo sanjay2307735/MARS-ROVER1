@@ -965,6 +965,100 @@ html, body {
   color: #fff0c4;
 }
 
+/* ==================== Interactive Tutorial Card ==================== */
+.tutorial-card {
+  position: absolute;
+  left: 18px;
+  bottom: 22px;
+  width: 306px;
+  z-index: 15;
+  padding: 12px 14px;
+  background: linear-gradient(165deg, rgba(24, 10, 14, 0.92), rgba(12, 6, 9, 0.9));
+  border: 1px solid var(--border-ember);
+  border-left: 3px solid var(--cyan);
+  clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 0 100%);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.55), 0 0 22px rgba(77, 232, 244, 0.14);
+  backdrop-filter: blur(12px);
+  animation: panelBoot 0.28s ease-out;
+}
+
+.tut-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 5px;
+}
+
+.tut-step {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.14em;
+  color: var(--cyan);
+}
+
+.tut-dismiss {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.tut-dismiss:hover {
+  color: var(--text-main);
+}
+
+.tut-title {
+  font-size: 13px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: var(--mars-amber);
+  margin-bottom: 4px;
+}
+
+.tut-body {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  margin-bottom: 10px;
+}
+
+.tut-foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.tut-next {
+  padding: 5px 12px;
+  border: 1px solid rgba(77, 232, 244, 0.55);
+  background: rgba(77, 232, 244, 0.14);
+  color: #d8fcff;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+  transition: background-color 0.15s ease, transform 0.12s ease;
+}
+
+.tut-next:hover {
+  background: rgba(77, 232, 244, 0.28);
+  transform: translateY(-1px);
+}
+
+@media (max-width: 640px) {
+  .tutorial-card {
+    left: 12px;
+    right: 12px;
+    bottom: 92px;
+    width: auto;
+  }
+}
+
 @keyframes alertPulse {
   from { opacity: 0.82; transform: translateX(-50%) scale(0.985); }
   to { opacity: 1; transform: translateX(-50%) scale(1.025); }
