@@ -1,7 +1,8 @@
 /* ==========================================================================
    ARES-7 // Terrain & Atmosphere Rendering System
-   Renders cached Martian sky gradients, celestials, parallax mesas,
-   sunlight beams, Comm Relays, terrain crust, and strata pebbles.
+   Renders cached Martian sky gradients, celestials (Phobos, Deimos, Probe),
+   parallax mesas with rim lighting, valley dust haze, sunlight beams,
+   Comm Relays, textured red soil, geological strata, craterlets, and rocks.
    ========================================================================== */
 
 (function (global) {
@@ -11,10 +12,39 @@
     return v < min ? min : v > max ? max : v;
   }
 
+  function hash1(n) {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453123;
+    return s - Math.floor(s);
+  }
+
   class TerrainRenderer {
     constructor() {
       this.skyCache = { key: '', grad: null };
       this.hazeCache = { key: '', grad: null };
+      this.soilPattern = null;
+      this.initSoilPattern();
+    }
+
+    initSoilPattern() {
+      if (typeof document === 'undefined') return;
+      const tile = document.createElement('canvas');
+      tile.width = 128;
+      tile.height = 128;
+      const tctx = tile.getContext('2d');
+      if (!tctx) return;
+
+      // Subtle mineral grit & iron-oxide speckles (tiled seamlessly)
+      for (let i = 0; i < 420; i++) {
+        const x = hash1(i * 3.1) * 128;
+        const y = hash1(i * 7.3 + 19) * 128;
+        const r = 0.6 + hash1(i * 11.7) * 1.8;
+        const light = hash1(i * 5.9) > 0.5;
+        tctx.fillStyle = light ? 'rgba(255, 198, 150, 0.08)' : 'rgba(28, 6, 4, 0.14)';
+        tctx.beginPath();
+        tctx.arc(x, y, r, 0, Math.PI * 2);
+        tctx.fill();
+      }
+      this.soilPattern = tctx.createPattern(tile, 'repeat');
     }
 
     drawBackdrop(ctx, engine, state) {
@@ -36,10 +66,12 @@
 
       this.drawCelestials(ctx, w, h, stars, time, stormStrength);
 
-      // 3-layer parallax Martian mountain silhouettes
-      this.drawParallaxMountains(ctx, w, h, camera.x, 0.08, h * 0.61, 88, 0.0021, cfg.farMountain, 1.3);
-      this.drawParallaxMountains(ctx, w, h, camera.x, 0.18, h * 0.68, 66, 0.0034, cfg.midMountain, 3.8);
-      this.drawParallaxMountains(ctx, w, h, camera.x, 0.32, h * 0.74, 48, 0.0049, cfg.nearMountain, 7.1);
+      // 3-layer parallax Martian mountain silhouettes with sunlit rim highlights
+      this.drawParallaxMountains(ctx, w, h, camera.x, 0.07, h * 0.60, 94, 0.0020, cfg.farMountain, 1.3, false);
+      this.drawValleyMist(ctx, w, h * 0.58, 90, time, camera.x * 0.12, stormStrength, 0.12);
+      this.drawParallaxMountains(ctx, w, h, camera.x, 0.17, h * 0.67, 68, 0.0033, cfg.midMountain, 3.8, true);
+      this.drawValleyMist(ctx, w, h * 0.66, 80, time + 4, camera.x * 0.24, stormStrength, 0.16);
+      this.drawParallaxMountains(ctx, w, h, camera.x, 0.31, h * 0.74, 50, 0.0048, cfg.nearMountain, 7.1, true);
 
       // Cached horizon atmospheric haze
       const hazeKey = `${cfg.index}:${h}`;
@@ -51,6 +83,17 @@
       }
       ctx.fillStyle = this.hazeCache.grad;
       ctx.fillRect(0, h * 0.45, w, h * 0.55);
+    }
+
+    drawValleyMist(ctx, w, baseY, height, time, offsetX, stormStrength, baseAlpha) {
+      const alpha = baseAlpha + stormStrength * 0.18;
+      const grad = ctx.createLinearGradient(0, baseY - height * 0.5, 0, baseY + height * 0.6);
+      grad.addColorStop(0, 'rgba(255, 162, 108, 0)');
+      grad.addColorStop(0.5, `rgba(242, 142, 92, ${alpha})`);
+      grad.addColorStop(1, 'rgba(214, 104, 62, 0)');
+      ctx.fillStyle = grad;
+      const drift = Math.sin(time * 0.35 + offsetX * 0.002) * 14;
+      ctx.fillRect(0, baseY - height * 0.5 + drift, w, height);
     }
 
     drawCelestials(ctx, w, h, stars, time, stormStrength) {
@@ -108,23 +151,60 @@
       ctx.arc(px + 9, py + 5, 3.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
+
+      // Deimos (smaller outer moon)
+      const dx = w * 0.35;
+      const dy = h * 0.13;
+      ctx.save();
+      ctx.globalAlpha = 0.72 * (1 - stormStrength * 0.55);
+      ctx.fillStyle = '#e5cfc0';
+      ctx.beginPath();
+      ctx.ellipse(dx, dy, 8, 6.5, 0.25, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+
+      // Distant orbital relay satellite
+      const satX = ((time * 14) % (w + 160)) - 80;
+      const satY = h * 0.11 + Math.sin(time * 0.6) * 8;
+      ctx.save();
+      ctx.globalAlpha = 0.55 * (1 - stormStrength * 0.7);
+      ctx.fillStyle = '#cceeff';
+      ctx.fillRect(satX - 2, satY - 1, 4, 2);
+      ctx.fillStyle = '#ffae42';
+      ctx.fillRect(satX - 6, satY - 0.5, 3, 1);
+      ctx.fillRect(satX + 3, satY - 0.5, 3, 1);
+      ctx.restore();
     }
 
-    drawParallaxMountains(ctx, w, h, camX, parallax, baseY, amp, freq, color, phase) {
+    drawParallaxMountains(ctx, w, h, camX, parallax, baseY, amp, freq, color, phase, rimLight) {
       ctx.fillStyle = color;
       ctx.beginPath();
       ctx.moveTo(0, h);
       const step = w > 1400 ? 32 : 26;
+      const ridgePts = [];
       for (let sx = 0; sx <= w + step; sx += step) {
         const wx = sx + camX * parallax;
         const m1 = Math.sin(wx * freq + phase) * amp;
         const m2 = Math.cos(wx * freq * 2.25 + phase * 1.6) * amp * 0.42;
         const mesa = clamp(m1 + m2, -amp * 0.72, amp * 0.85);
-        ctx.lineTo(sx, baseY - mesa);
+        const py = baseY - mesa;
+        ridgePts.push(sx, py);
+        ctx.lineTo(sx, py);
       }
       ctx.lineTo(w, h);
       ctx.closePath();
       ctx.fill();
+
+      if (rimLight && ridgePts.length >= 4) {
+        ctx.beginPath();
+        for (let i = 0; i < ridgePts.length; i += 2) {
+          if (i === 0) ctx.moveTo(ridgePts[i], ridgePts[i + 1]);
+          else ctx.lineTo(ridgePts[i], ridgePts[i + 1]);
+        }
+        ctx.lineWidth = 2;
+        ctx.strokeStyle = 'rgba(255, 178, 122, 0.16)';
+        ctx.stroke();
+      }
     }
 
     drawSunZones(ctx, bounds, sunZones, terrain) {
@@ -205,7 +285,7 @@
       const endX = bounds.right + 80;
       const bottomY = bounds.bottom + 180;
 
-      // Single pass height sampling reused for fill + sunlit crust rim
+      // Single pass height sampling reused for fill, strata, and crust rim
       const pts = [];
       for (let x = startX; x <= endX; x += step) {
         pts.push(x, terrain.getHeight(x));
@@ -226,6 +306,23 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
+      // Cached procedural red-soil texture overlay
+      if (this.soilPattern) {
+        ctx.fillStyle = this.soilPattern;
+        ctx.fill();
+      }
+
+      // Geological subsurface strata band
+      ctx.beginPath();
+      for (let i = 0; i < pts.length; i += 2) {
+        const sy = pts[i + 1] + 42 + Math.sin(pts[i] * 0.008) * 6;
+        if (i === 0) ctx.moveTo(pts[i], sy);
+        else ctx.lineTo(pts[i], sy);
+      }
+      ctx.lineWidth = 10;
+      ctx.strokeStyle = cfg.strata;
+      ctx.stroke();
+
       // Sunlit top crust rim
       ctx.beginPath();
       for (let i = 0; i < pts.length; i += 2) {
@@ -235,6 +332,49 @@
       ctx.lineWidth = 6;
       ctx.strokeStyle = 'rgba(255, 196, 138, 0.42)';
       ctx.stroke();
+
+      // Deterministic surface craterlets & small decorative rocks
+      const cellSize = 260;
+      const firstCell = Math.floor(startX / cellSize);
+      const lastCell = Math.floor(endX / cellSize);
+      for (let c = firstCell; c <= lastCell; c++) {
+        const seed = hash1(c * 17.3 + terrain.seed);
+        if (seed > 0.35) {
+          const rx = c * cellSize + seed * 180;
+          const ry = terrain.getHeight(rx);
+          const rw = 8 + hash1(c * 5.1) * 10;
+          const rh = rw * 0.55;
+          // Cast shadow
+          ctx.fillStyle = 'rgba(22, 6, 4, 0.32)';
+          ctx.beginPath();
+          ctx.ellipse(rx - 4, ry + 2, rw * 1.1, rh * 0.45, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Rock body
+          ctx.fillStyle = cfg.terrainMid;
+          ctx.beginPath();
+          ctx.ellipse(rx, ry - rh * 0.35, rw, rh, 0, 0, Math.PI * 2);
+          ctx.fill();
+          // Sunlit top edge
+          ctx.fillStyle = 'rgba(255, 192, 138, 0.25)';
+          ctx.beginPath();
+          ctx.ellipse(rx + rw * 0.2, ry - rh * 0.6, rw * 0.55, rh * 0.35, 0, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        // Subtle foreground craterlet depression
+        const cSeed = hash1(c * 29.7 + 11);
+        if (cSeed > 0.58) {
+          const cx = c * cellSize + 90 + cSeed * 110;
+          const cy = terrain.getHeight(cx) + 18;
+          const cr = 18 + cSeed * 16;
+          ctx.fillStyle = 'rgba(32, 9, 6, 0.24)';
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, cr, cr * 0.28, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = 'rgba(255, 184, 130, 0.14)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+      }
 
       // Culled subsurface strata pebbles
       ctx.fillStyle = cfg.strata;
