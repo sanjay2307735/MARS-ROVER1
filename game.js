@@ -12,6 +12,7 @@
   const SECTOR_LENGTH_PX = SECTOR_LENGTH_M * PPM;
   const RELAY_INTERVAL_M = 500;
   const GRAVITY = 520;
+  const FIXED_DT = 1 / 60;
   const MAX_DT = 0.05;
   const STORAGE_KEY = 'ares7_mars_rover_save_v1';
 
@@ -598,6 +599,7 @@
       };
       this.boostJustPressed = false;
       this.wasBoostDown = false;
+      this.physicsAccum = 0;
 
       // World
       this.terrain = new MarsTerrain(1);
@@ -624,6 +626,7 @@
       this.bannerMsg = '';
       this.bannerKind = 'warn';
       this.bannerTimer = 0;
+      this.physicsAccum = 0;
 
       // Progression
       this.currentSector = 0;
@@ -1161,6 +1164,7 @@
       this.shake = 0;
       this.hitFlash = 0;
       this.bannerTimer = 0;
+      this.physicsAccum = 0;
       this.missionElapsed = 0;
       this.sectorSamplesStart = 0;
       this.sectorRelicsStart = 0;
@@ -1651,6 +1655,15 @@
     }
 
     updatePlaying(dt) {
+      this.physicsAccum = Math.min(this.physicsAccum + dt, FIXED_DT * 4);
+      while (this.physicsAccum >= FIXED_DT) {
+        this.stepPhysics(FIXED_DT);
+        this.physicsAccum -= FIXED_DT;
+        if (this.state !== 'playing') break;
+      }
+    }
+
+    stepPhysics(dt) {
       this.time += dt;
       this.missionElapsed += dt;
       const r = this.rover;
@@ -1710,14 +1723,18 @@
       const speedMult = (this.save.roverSpeed || 100) / 100;
 
       if (r.grounded) {
-        // Driving, active braking & reverse movement along terrain slope
+        // Traction & normal force on Martian regolith (reduced on steep slopes & storms)
+        const normalFactor = Math.max(0.28, Math.cos(slope));
+        const stormGrip = 1 - this.stormStrength * 0.18;
+        const traction = normalFactor * stormGrip;
+
         const maxSpeed = 490 * speedMult;
         const maxReverse = -240 * speedMult;
         const isOpposing = throttle !== 0 && r.vx !== 0 && Math.sign(throttle) !== Math.sign(r.vx);
 
         if (this.keys.brake) {
-          // Smooth active braking to a full stop
-          const brakeForce = 920 * dt;
+          // Smooth active braking limited by surface traction
+          const brakeForce = 960 * traction * dt;
           if (Math.abs(r.vx) <= brakeForce) {
             r.vx = 0;
           } else {
@@ -1725,16 +1742,23 @@
           }
           r.battery = Math.max(0, r.battery - 0.5 * dt);
         } else if (throttle !== 0 && canDrive) {
-          const accel = (isOpposing ? 860 : throttle > 0 ? 580 : 460) * speedMult;
+          const baseAccel = isOpposing ? 860 : throttle > 0 ? 600 : 480;
+          const accel = baseAccel * speedMult * traction;
           r.vx += throttle * accel * dt;
           r.battery = Math.max(0, r.battery - 1.75 * dt);
         } else {
-          // Gentle rolling friction
-          r.vx *= Math.pow(0.28, dt);
+          // Rolling resistance + aerodynamic drag (preserves momentum)
+          const rollingFriction = 38 * traction * dt;
+          if (Math.abs(r.vx) <= rollingFriction) {
+            r.vx = 0;
+          } else {
+            r.vx -= Math.sign(r.vx) * rollingFriction;
+          }
+          r.vx *= Math.pow(0.72, dt);
           r.battery = Math.max(0, r.battery - 0.35 * dt);
         }
-        // Slope gravity component
-        r.vx += Math.sin(slope) * GRAVITY * 0.56 * dt;
+        // Slope resistance & downhill gravity component along terrain
+        r.vx += Math.sin(slope) * GRAVITY * 0.72 * dt;
         r.vx = clamp(r.vx, maxReverse, maxSpeed);
 
         // Passive boost recharge on ground
@@ -2049,14 +2073,34 @@
     updateObstaclesAndHazards(dt, cfg) {
       const r = this.rover;
 
-      // Boulders
+      // Boulders (responsive normal-based collision & impulse separation)
       for (const o of this.obstacles) {
         if (o.hit) continue;
-        const dist = Math.hypot(r.x - o.x, r.y + 6 - (o.y - o.r * 0.45));
-        if (dist < o.r + 24) {
+        const bx = o.x;
+        const by = o.y - o.r * 0.45;
+        const dx = r.x - bx;
+        const dy = (r.y + 6) - by;
+        const dist = Math.hypot(dx, dy);
+        const minDist = o.r + 24;
+        if (dist < minDist && dist > 0.001) {
           o.hit = true;
-          this.damageRover(14, 'Hull fractured against a Martian boulder.', -120, -190);
-          this.spawnBurst(o.x, o.y - o.r * 0.5, '#b85a36', 14, 210);
+          const nx = dx / dist;
+          const ny = dy / dist;
+          // Separate rover from boulder
+          const overlap = minDist - dist;
+          r.x += nx * overlap;
+          r.y += ny * overlap;
+          // Reflect velocity along collision normal with restitution
+          const vn = r.vx * nx + r.vy * ny;
+          if (vn < 0) {
+            const restitution = 0.45;
+            r.vx -= (1 + restitution) * vn * nx;
+            r.vy -= (1 + restitution) * vn * ny;
+          }
+          const impactSpeed = Math.abs(vn);
+          const dmg = clamp(8 + impactSpeed * 0.025, 10, 22);
+          this.damageRover(dmg, 'Hull fractured against a Martian boulder.', nx * 95, Math.min(-110, ny * 140));
+          this.spawnBurst(bx, by, '#b85a36', 14, 210);
         }
       }
 
