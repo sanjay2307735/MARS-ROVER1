@@ -643,11 +643,13 @@
       this.dustDevils = [];
       this.geysers = [];
       this.meteors = [];
+      this.rollingRocks = [];
       this.bgPebbles = [];
       this.generatedUpTo = 0;
 
       // Atmosphere
       this.stormTimer = 18;
+      this.seismicTimer = 16;
       this.stormActive = false;
       this.stormDuration = 0;
       this.stormStrength = 0;
@@ -1205,6 +1207,7 @@
       this.stormActive = false;
       this.stormStrength = 0;
       this.stormTimer = 20;
+      this.seismicTimer = 16;
       this.shake = 0;
       this.hitFlash = 0;
       this.bannerTimer = 0;
@@ -1483,7 +1486,52 @@
           }
         }
 
-        // Dust Devils (Sector 2+)
+        // Rolling Rocks (independent slope-rolling physics + collision)
+      for (let i = this.rollingRocks.length - 1; i >= 0; i--) {
+        const rr = this.rollingRocks[i];
+        if (rr.dmgCooldown > 0) rr.dmgCooldown -= dt;
+        const rSlope = this.terrain.getSlope(rr.x);
+        rr.vx += Math.sin(rSlope) * 420 * dt;
+        rr.vx = clamp(rr.vx, -320, 220);
+        rr.vy += GRAVITY * dt;
+        rr.x += rr.vx * dt;
+        rr.y += rr.vy * dt;
+        rr.rot += (rr.vx * dt) / rr.r;
+
+        const rGround = this.terrain.getHeight(rr.x);
+        if (rr.y + rr.r >= rGround) {
+          rr.y = rGround - rr.r;
+          if (rr.vy > 110) {
+            rr.vy = -rr.vy * 0.32;
+            this.spawnDustPuff(rr.x, rGround - 2, 2, 'rgba(218, 124, 72, 0.6)', 0.6);
+          } else {
+            rr.vy = 0;
+          }
+        }
+
+        // Collision with rover
+        const dx = r.x - rr.x;
+        const dy = r.y - rr.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = rr.r + 24;
+        if (dist < minDist && dist > 0.001) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          r.x += nx * (minDist - dist);
+          r.y += ny * (minDist - dist);
+          if (rr.dmgCooldown <= 0) {
+            rr.dmgCooldown = 0.85;
+            this.damageRover(15, 'Struck by a rolling Martian boulder.', nx * 130, -140);
+            this.spawnBurst(rr.x, rr.y, '#ff9c66', 14, 210);
+          }
+        }
+
+        if (rr.x < r.x - 1000) {
+          this.rollingRocks.splice(i, 1);
+        }
+      }
+
+      // Dust Devils (Sector 2+)
         if (!nearRelay && cfg.dustDevilRate > 0 && Math.random() < 0.42 * cfg.dustDevilRate) {
           const dx = randRange(start + 120, end - 120);
           this.dustDevils.push({
@@ -1847,6 +1895,30 @@
       if (this.bannerTimer > 0) {
         this.bannerTimer -= dt;
         if (this.bannerTimer <= 0) this.ui.alertBanner.classList.add('hidden');
+      }
+
+      // Periodic Seismic Tremor Event (shakes ground & dislodges rolling rocks ahead)
+      this.seismicTimer -= dt;
+      if (this.seismicTimer <= 0) {
+        this.seismicTimer = randRange(14, 22);
+        this.shake = Math.max(this.shake, 7);
+        this.sound.playImpact(0.32);
+        this.showBanner('SEISMIC TREMOR — WATCH FOR ROLLING ROCKS', 'warn', 2.6);
+        this.logComm('Seismic tremor detected! Falling boulders ahead.', 'warn');
+        const count = this.currentSector >= 1 ? 2 : 1;
+        for (let i = 0; i < count; i++) {
+          const rx = r.x + randRange(520, 880) + i * 160;
+          const rad = randRange(16, 24);
+          this.rollingRocks.push({
+            x: rx,
+            y: this.terrain.getHeight(rx) - rad,
+            vx: -randRange(90, 170),
+            vy: -80,
+            r: rad,
+            rot: 0,
+            dmgCooldown: 0,
+          });
+        }
       }
 
       // Dynamic Dust Storms
@@ -2330,6 +2402,51 @@
         }
       }
 
+      // Rolling Rocks (independent slope-rolling physics + collision)
+      for (let i = this.rollingRocks.length - 1; i >= 0; i--) {
+        const rr = this.rollingRocks[i];
+        if (rr.dmgCooldown > 0) rr.dmgCooldown -= dt;
+        const rSlope = this.terrain.getSlope(rr.x);
+        rr.vx += Math.sin(rSlope) * 420 * dt;
+        rr.vx = clamp(rr.vx, -320, 220);
+        rr.vy += GRAVITY * dt;
+        rr.x += rr.vx * dt;
+        rr.y += rr.vy * dt;
+        rr.rot += (rr.vx * dt) / rr.r;
+
+        const rGround = this.terrain.getHeight(rr.x);
+        if (rr.y + rr.r >= rGround) {
+          rr.y = rGround - rr.r;
+          if (rr.vy > 110) {
+            rr.vy = -rr.vy * 0.32;
+            this.spawnDustPuff(rr.x, rGround - 2, 2, 'rgba(218, 124, 72, 0.6)', 0.6);
+          } else {
+            rr.vy = 0;
+          }
+        }
+
+        // Collision with rover
+        const dx = r.x - rr.x;
+        const dy = r.y - rr.y;
+        const dist = Math.hypot(dx, dy);
+        const minDist = rr.r + 24;
+        if (dist < minDist && dist > 0.001) {
+          const nx = dx / dist;
+          const ny = dy / dist;
+          r.x += nx * (minDist - dist);
+          r.y += ny * (minDist - dist);
+          if (rr.dmgCooldown <= 0) {
+            rr.dmgCooldown = 0.85;
+            this.damageRover(15, 'Struck by a rolling Martian boulder.', nx * 130, -140);
+            this.spawnBurst(rr.x, rr.y, '#ff9c66', 14, 210);
+          }
+        }
+
+        if (rr.x < r.x - 1000) {
+          this.rollingRocks.splice(i, 1);
+        }
+      }
+
       // Dust Devils
       for (const d of this.dustDevils) {
         d.phase += dt * 1.3;
@@ -2671,7 +2788,8 @@
         this.dustDevils,
         this.geysers,
         this.terrain,
-        this.time
+        this.time,
+        this.rollingRocks
       );
 
       this.collectibleRenderer.drawCollectibles(ctx, bounds, this.collectibles, this.time, this.rover);
@@ -2680,14 +2798,35 @@
 
       this.roverRenderer.draw(ctx, this.rover, this.time, this.stormStrength);
 
-      this.obstacleRenderer.drawMeteors(ctx, bounds, this.meteors);
+      this.obstacleRenderer.drawMeteors(ctx, bounds, this.meteors, this.terrain, this.time);
       this.drawParticles(ctx);
       this.drawFloatingTexts(ctx);
 
       engine.endWorld(ctx);
 
-      // 3. Screen-Space Wind, Dust Storm & Damage Vignette
+      // 3. Screen-Space Wind, Dust Storm, Hazard Warnings & Damage Vignette
       this.drawDustAndStormOverlay(ctx, engine.width, engine.height);
+
+      // Edge warning indicator for approaching rolling rocks
+      for (const rr of this.rollingRocks) {
+        if (rr.x > bounds.right - 20 && rr.x < bounds.right + 520) {
+          const wy = clamp((rr.y - this.camera.y) * engine.viewScale, 110, engine.height - 60);
+          const pulse = 0.55 + 0.45 * Math.sin(this.time * 18);
+          ctx.save();
+          ctx.globalAlpha = pulse;
+          ctx.fillStyle = '#ff5238';
+          ctx.beginPath();
+          ctx.arc(engine.width - 28, wy, 15, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fff5ed';
+          ctx.font = '900 15px Segoe UI, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('!', engine.width - 28, wy + 1);
+          ctx.restore();
+          break;
+        }
+      }
 
       if (this.hitFlash > 0) {
         const w = engine.width;

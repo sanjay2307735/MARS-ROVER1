@@ -12,7 +12,7 @@
   }
 
   class ObstacleRenderer {
-    drawHazards(ctx, bounds, obstacles, dustDevils, geysers, terrain, time) {
+    drawHazards(ctx, bounds, obstacles, dustDevils, geysers, terrain, time, rollingRocks = []) {
       // Solid Obstacles: Large Boulders, Jagged Rocks & Abandoned Scientific Equipment
       for (let i = 0; i < obstacles.length; i++) {
         const o = obstacles[i];
@@ -104,12 +104,52 @@
           ctx.fill();
         }
       }
+
+      // Rolling Rocks (rotating boulders with motion trail)
+      for (let i = 0; i < rollingRocks.length; i++) {
+        const rr = rollingRocks[i];
+        if (rr.x < bounds.left - 80 || rr.x > bounds.right + 80) continue;
+        ctx.save();
+        ctx.translate(rr.x, rr.y);
+        ctx.rotate(rr.rot);
+        ctx.fillStyle = '#6b2a1c';
+        ctx.strokeStyle = '#ff8c42';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, rr.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+        // Craggy inner facets
+        ctx.fillStyle = 'rgba(255, 168, 118, 0.26)';
+        ctx.beginPath();
+        ctx.moveTo(-rr.r * 0.4, -rr.r * 0.6);
+        ctx.lineTo(rr.r * 0.5, -rr.r * 0.3);
+        ctx.lineTo(rr.r * 0.1, rr.r * 0.4);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
     }
 
-    drawMeteors(ctx, bounds, meteors) {
+    drawMeteors(ctx, bounds, meteors, terrain = null, time = 0) {
       for (let i = 0; i < meteors.length; i++) {
         const m = meteors[i];
         if (m.x < bounds.left - 120 || m.x > bounds.right + 120) continue;
+
+        // Ground impact warning reticle
+        if (terrain && m.vy > 0) {
+          const impactX = m.x + m.vx * Math.max(0, (terrain.getHeight(m.x) - m.y) / m.vy);
+          const impactY = terrain.getHeight(impactX);
+          const pulse = 0.45 + 0.4 * Math.sin(time * 22);
+          ctx.save();
+          ctx.strokeStyle = `rgba(255, 82, 62, ${pulse})`;
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(impactX, impactY, 22, 7, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
+        }
+
         ctx.save();
         ctx.translate(m.x, m.y);
         const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, m.r * 1.9);
