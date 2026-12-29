@@ -8,7 +8,7 @@
   'use strict';
 
   class CollectibleRenderer {
-    drawCollectibles(ctx, bounds, collectibles, time) {
+    drawCollectibles(ctx, bounds, collectibles, time, rover = null) {
       for (let i = 0; i < collectibles.length; i++) {
         const c = collectibles[i];
         if (c.collected || c.x < bounds.left - 65 || c.x > bounds.right + 65) continue;
@@ -32,6 +32,25 @@
         }
 
         ctx.restore();
+
+        // Draw [E] COLLECT prompt when rover is near a research object
+        if (rover && (c.kind === 'specimen' || c.kind === 'capsule' || c.kind === 'relic')) {
+          const dist = Math.hypot(c.x - rover.x, c.y - rover.y);
+          if (dist < 135) {
+            ctx.save();
+            ctx.translate(c.x, c.y + bobOffset - 30);
+            ctx.fillStyle = 'rgba(14, 7, 10, 0.86)';
+            ctx.strokeStyle = '#ffae42';
+            ctx.lineWidth = 1.4;
+            ctx.fillRect(-34, -10, 68, 17);
+            ctx.strokeRect(-34, -10, 68, 17);
+            ctx.fillStyle = '#fff2ea';
+            ctx.font = 'bold 9.5px Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('[E] COLLECT', 0, 2);
+            ctx.restore();
+          }
+        }
       }
     }
 
@@ -227,6 +246,25 @@
         ctx.fill();
 
         ctx.restore();
+
+        // Draw [E] COLLECT prompt when rover is near a research object
+        if (rover && (c.kind === 'specimen' || c.kind === 'capsule' || c.kind === 'relic')) {
+          const dist = Math.hypot(c.x - rover.x, c.y - rover.y);
+          if (dist < 135) {
+            ctx.save();
+            ctx.translate(c.x, c.y + bobOffset - 30);
+            ctx.fillStyle = 'rgba(14, 7, 10, 0.86)';
+            ctx.strokeStyle = '#ffae42';
+            ctx.lineWidth = 1.4;
+            ctx.fillRect(-34, -10, 68, 17);
+            ctx.strokeRect(-34, -10, 68, 17);
+            ctx.fillStyle = '#fff2ea';
+            ctx.font = 'bold 9.5px Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('[E] COLLECT', 0, 2);
+            ctx.restore();
+          }
+        }
       }
     }
 
@@ -246,6 +284,25 @@
         ctx.arc(w.x, w.y, w.r * 0.88, 0, Math.PI * 2);
         ctx.stroke();
         ctx.restore();
+
+        // Draw [E] COLLECT prompt when rover is near a research object
+        if (rover && (c.kind === 'specimen' || c.kind === 'capsule' || c.kind === 'relic')) {
+          const dist = Math.hypot(c.x - rover.x, c.y - rover.y);
+          if (dist < 135) {
+            ctx.save();
+            ctx.translate(c.x, c.y + bobOffset - 30);
+            ctx.fillStyle = 'rgba(14, 7, 10, 0.86)';
+            ctx.strokeStyle = '#ffae42';
+            ctx.lineWidth = 1.4;
+            ctx.fillRect(-34, -10, 68, 17);
+            ctx.strokeRect(-34, -10, 68, 17);
+            ctx.fillStyle = '#fff2ea';
+            ctx.font = 'bold 9.5px Consolas, monospace';
+            ctx.textAlign = 'center';
+            ctx.fillText('[E] COLLECT', 0, 2);
+            ctx.restore();
+          }
+        }
       }
     }
   }

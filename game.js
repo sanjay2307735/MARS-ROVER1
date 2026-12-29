@@ -762,6 +762,9 @@
         if (code === 'KeyF' && this.state === 'playing') {
           this.triggerScan();
         }
+        if (code === 'KeyE' && this.state === 'playing') {
+          this.collectNearbySample();
+        }
         if ((code === 'KeyP' || code === 'Escape') && (this.state === 'playing' || this.state === 'paused')) {
           this.togglePause();
         }
@@ -1538,6 +1541,78 @@
       } else {
         this.logComm('Scanner pulse emitted — area clear.', 'info');
       }
+    }
+
+    collectNearbySample() {
+      const r = this.rover;
+      const range = 135;
+      let nearest = null;
+      let bestDist = range;
+
+      for (const c of this.collectibles) {
+        if (c.collected) continue;
+        if (!['specimen', 'capsule', 'relic', 'crystal'].includes(c.kind)) continue;
+        const d = Math.hypot(c.x - r.x, c.y - r.y);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = c;
+        }
+      }
+
+      if (!nearest) {
+        this.sound.playClick();
+        this.showBanner('NO RESEARCH OBJECT IN RANGE', 'warn', 1.2);
+        return;
+      }
+
+      nearest.collected = true;
+      if (nearest.kind === 'relic' && !nearest.revealed) {
+        nearest.revealed = true;
+      }
+
+      let samplesAdded = 1;
+      let pts = 80 * this.combo;
+      let col = '#7ef9ff';
+      let label = 'SAMPLE';
+
+      if (nearest.kind === 'specimen') {
+        samplesAdded = 2;
+        pts = 210 * this.combo;
+        col = '#ffbe78';
+        label = 'SPECIMEN';
+        this.sound.playPickup(2, this.combo);
+      } else if (nearest.kind === 'capsule') {
+        samplesAdded = 3;
+        pts = 330 * this.combo;
+        col = '#4de8f4';
+        label = 'DATA CAPSULE';
+        r.battery = Math.min(100, r.battery + 10);
+        this.sound.playPickup(3, this.combo);
+      } else if (nearest.kind === 'relic') {
+        samplesAdded = 2;
+        this.relicCount += 1;
+        pts = 500 * this.combo;
+        col = '#7ef9ff';
+        label = 'ANCIENT RELIC';
+        this.sound.playRelic();
+      } else {
+        samplesAdded = nearest.tier || 1;
+        pts = (nearest.tier === 3 ? 280 : nearest.tier === 2 ? 150 : 80) * this.combo;
+        col = nearest.tier === 3 ? '#d896ff' : nearest.tier === 2 ? '#ffd166' : '#7ef9ff';
+        label = 'MINERAL';
+        this.sound.playPickup(nearest.tier || 1, this.combo);
+      }
+
+      this.dataCount += samplesAdded;
+      this.score += pts;
+      this.combo = Math.min(8, this.combo + 1);
+      this.comboTimer = 3.5;
+
+      this.collectionAnims.push({ x: nearest.x, y: nearest.y, color: col, life: 0.45, maxLife: 0.45 });
+      this.spawnBurst(nearest.x, nearest.y, col, 18, 210);
+      this.addFloatingText(nearest.x, nearest.y - 24, `+${pts} ${label} (+${samplesAdded})`, col, 15);
+      this.showBanner(`${label} COLLECTED — +${samplesAdded} SAMPLES`, 'info', 1.8);
+      this.logComm(`[E] Collected ${label.toLowerCase()} (+${samplesAdded} samples).`, 'ok');
     }
 
     spawnBurst(x, y, color, count = 10, speed = 150, upward = false) {
@@ -2574,7 +2649,7 @@
         this.time
       );
 
-      this.collectibleRenderer.drawCollectibles(ctx, bounds, this.collectibles, this.time);
+      this.collectibleRenderer.drawCollectibles(ctx, bounds, this.collectibles, this.time, this.rover);
       this.collectibleRenderer.drawCollectionAnims(ctx, this.collectionAnims);
       this.collectibleRenderer.drawScanWaves(ctx, this.scanWaves);
 
