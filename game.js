@@ -138,6 +138,7 @@
       totalRelics: 0,
       muted: false,
       volume: 70,
+      roverSpeed: 100,
       difficulty: 'standard',
       reducedStorms: false,
       scanlines: true,
@@ -147,6 +148,7 @@
       if (!raw) return defaults;
       const parsed = JSON.parse(raw);
       const vol = parsed.volume === undefined ? 70 : clamp(Number(parsed.volume) || 0, 0, 100);
+      const spd = parsed.roverSpeed === undefined ? 100 : clamp(Number(parsed.roverSpeed) || 100, 60, 150);
       const diff = ['explorer', 'standard', 'hardcore'].includes(parsed.difficulty) ? parsed.difficulty : 'standard';
       return {
         bestScore: Number(parsed.bestScore) || 0,
@@ -154,6 +156,7 @@
         totalRelics: Number(parsed.totalRelics) || 0,
         muted: Boolean(parsed.muted),
         volume: vol,
+        roverSpeed: spd,
         difficulty: diff,
         reducedStorms: Boolean(parsed.reducedStorms),
         scanlines: parsed.scanlines === undefined ? true : Boolean(parsed.scanlines),
@@ -557,6 +560,8 @@
         setAudioToggle: document.getElementById('set-audio-toggle'),
         setVolumeSlider: document.getElementById('set-volume-slider'),
         setVolumeVal: document.getElementById('set-volume-val'),
+        setSpeedSlider: document.getElementById('set-speed-slider'),
+        setSpeedVal: document.getElementById('set-speed-val'),
         setStormsToggle: document.getElementById('set-storms-toggle'),
         setScanlinesToggle: document.getElementById('set-scanlines-toggle'),
         btnResetRecords: document.getElementById('btn-reset-records'),
@@ -589,6 +594,7 @@
         left: false,
         right: false,
         boost: false,
+        brake: false,
       };
       this.boostJustPressed = false;
       this.wasBoostDown = false;
@@ -714,6 +720,7 @@
         if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = true;
         if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = true;
         if (code === 'KeyW' || code === 'ArrowUp' || code === 'Space') this.keys.boost = true;
+        if (code === 'KeyS' || code === 'ArrowDown') this.keys.brake = true;
 
         if (code === 'KeyF' && this.state === 'playing') {
           this.triggerScan();
@@ -748,6 +755,7 @@
         if (code === 'KeyA' || code === 'ArrowLeft') this.keys.left = false;
         if (code === 'KeyD' || code === 'ArrowRight') this.keys.right = false;
         if (code === 'KeyW' || code === 'ArrowUp' || code === 'Space') this.keys.boost = false;
+        if (code === 'KeyS' || code === 'ArrowDown') this.keys.brake = false;
       });
 
       // Mode buttons
@@ -820,6 +828,15 @@
         writeSave(this.save);
         this.applySettingsUI();
       });
+
+      if (this.ui.setSpeedSlider) {
+        this.ui.setSpeedSlider.addEventListener('input', (e) => {
+          const val = clamp(Number(e.target.value) || 100, 60, 150);
+          this.save.roverSpeed = val;
+          this.ui.setSpeedVal.textContent = `${val}%`;
+          writeSave(this.save);
+        });
+      }
 
       document.querySelectorAll('.seg-btn[data-diff]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -1003,6 +1020,10 @@
         this.ui.setVolumeSlider.value = String(this.save.volume);
         this.ui.setVolumeVal.textContent = `${this.save.volume}%`;
       }
+      if (this.ui.setSpeedSlider) {
+        this.ui.setSpeedSlider.value = String(this.save.roverSpeed);
+        this.ui.setSpeedVal.textContent = `${this.save.roverSpeed}%`;
+      }
       document.querySelectorAll('.seg-btn[data-diff]').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.diff === this.save.difficulty);
       });
@@ -1174,6 +1195,7 @@
       this.keys.left = false;
       this.keys.right = false;
       this.keys.boost = false;
+      this.keys.brake = false;
       this.showBanner('JEZERO CRATER — DEPLOYMENT COMPLETE', 'info', 2.6);
       this.logComm('ARES-7 deployed in Jezero Crater.', 'ok');
       this.engine.resetClock();
@@ -1685,12 +1707,25 @@
       const throttle = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
       const slope = this.terrain.getSlope(r.x);
       const canDrive = r.battery > 0.1;
+      const speedMult = (this.save.roverSpeed || 100) / 100;
 
       if (r.grounded) {
-        // Driving force along terrain slope
-        const maxSpeed = 490;
-        const accel = throttle > 0 ? 580 : 460;
-        if (throttle !== 0 && canDrive) {
+        // Driving, active braking & reverse movement along terrain slope
+        const maxSpeed = 490 * speedMult;
+        const maxReverse = -240 * speedMult;
+        const isOpposing = throttle !== 0 && r.vx !== 0 && Math.sign(throttle) !== Math.sign(r.vx);
+
+        if (this.keys.brake) {
+          // Smooth active braking to a full stop
+          const brakeForce = 920 * dt;
+          if (Math.abs(r.vx) <= brakeForce) {
+            r.vx = 0;
+          } else {
+            r.vx -= Math.sign(r.vx) * brakeForce;
+          }
+          r.battery = Math.max(0, r.battery - 0.5 * dt);
+        } else if (throttle !== 0 && canDrive) {
+          const accel = (isOpposing ? 860 : throttle > 0 ? 580 : 460) * speedMult;
           r.vx += throttle * accel * dt;
           r.battery = Math.max(0, r.battery - 1.75 * dt);
         } else {
@@ -1700,16 +1735,10 @@
         }
         // Slope gravity component
         r.vx += Math.sin(slope) * GRAVITY * 0.56 * dt;
-        r.vx = clamp(r.vx, -240, maxSpeed);
+        r.vx = clamp(r.vx, maxReverse, maxSpeed);
 
         // Passive boost recharge on ground
         r.boost = Math.min(100, r.boost + (r.inSunlight ? 46 : 30) * dt);
-
-        // Keep rover on left boundary
-        if (r.x < 60 && r.vx < 0) {
-          r.x = 60;
-          r.vx = 0;
-        }
 
         // Storm wind push
         if (this.stormStrength > 0.1) {
@@ -1734,8 +1763,10 @@
         if (this.stormStrength > 0.1) {
           r.vx -= this.stormStrength * 75 * dt;
         }
-        // Mid-air pitch control (flip!)
-        if (throttle !== 0) {
+        // Mid-air pitch control & brake stabilization
+        if (this.keys.brake) {
+          r.angVel *= Math.pow(0.04, dt);
+        } else if (throttle !== 0) {
           r.angVel = clamp(r.angVel + throttle * 9.8 * dt, -5.6, 5.6);
         } else {
           r.angVel *= Math.pow(0.22, dt);
@@ -1802,8 +1833,19 @@
       r.y += r.vy * dt;
       r.wheelRot += (r.vx * dt) / 11;
 
-      // Ground contact & suspension
+      // Enforce playable map boundaries (left wall & sky ceiling)
+      if (r.x < 60) {
+        r.x = 60;
+        if (r.vx < 0) r.vx = 0;
+      }
       const groundY = this.terrain.getHeight(r.x);
+      const minCeilingY = groundY - 520;
+      if (r.y < minCeilingY) {
+        r.y = minCeilingY;
+        if (r.vy < 0) r.vy = 0;
+      }
+
+      // Ground contact & suspension
       const rideHeight = 25;
 
       if (r.y + rideHeight >= groundY) {
