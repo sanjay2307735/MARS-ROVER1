@@ -1743,6 +1743,16 @@
       this.spawnBurst(this.rover.x, this.rover.y, '#ff9c66', 12, 210);
       this.addFloatingText(this.rover.x, this.rover.y - 48, `-${Math.round(finalDmg)} HULL`, '#ff7c7c', 15);
 
+      if (this.ui.hullGauge) {
+        this.ui.hullGauge.classList.remove('damaged');
+        void this.ui.hullGauge.offsetWidth;
+        this.ui.hullGauge.classList.add('damaged');
+        clearTimeout(this.hullDmgTimer);
+        this.hullDmgTimer = setTimeout(() => {
+          this.ui.hullGauge.classList.remove('damaged');
+        }, 380);
+      }
+
       if (this.rover.hull <= 0) {
         this.endRun(reason);
       }
@@ -2618,6 +2628,7 @@
       const boostPct = Math.round(r.boost);
 
       this.ui.hullBar.style.width = `${hullPct}%`;
+      this.ui.hullBar.classList.toggle('low', hullPct <= 28);
       this.ui.hullVal.textContent = `${hullPct}%`;
       this.ui.hullGauge.classList.toggle('critical', hullPct <= 28);
 

@@ -282,6 +282,7 @@ html, body {
 }
 
 .hull-fill { background: linear-gradient(90deg, var(--mars-red), var(--mars-orange), var(--mars-amber)); box-shadow: 0 0 8px rgba(255, 92, 36, 0.45); }
+.hull-fill.low { background: linear-gradient(90deg, #ff2a2a, #ff5252); box-shadow: 0 0 12px rgba(255, 42, 42, 0.75); }
 .bat-fill { background: linear-gradient(90deg, #ff7b1c, var(--gold)); box-shadow: 0 0 8px rgba(255, 209, 102, 0.4); }
 .boost-fill { background: linear-gradient(90deg, #1ea7c4, var(--cyan)); box-shadow: 0 0 8px rgba(77, 232, 244, 0.45); }
 
@@ -289,6 +290,22 @@ html, body {
   border-color: rgba(255, 82, 82, 0.9);
   border-top-color: var(--danger);
   animation: critPulse 0.65s infinite alternate;
+}
+
+.gauge.damaged {
+  border-color: #ff3b3b;
+  background: rgba(110, 14, 18, 0.85);
+  box-shadow: 0 0 18px rgba(255, 59, 59, 0.7);
+  animation: hudDamageShake 0.36s ease-out;
+}
+
+@keyframes hudDamageShake {
+  0%   { transform: translateX(0); }
+  20%  { transform: translateX(-5px); }
+  40%  { transform: translateX(5px); }
+  60%  { transform: translateX(-3px); }
+  80%  { transform: translateX(3px); }
+  100% { transform: translateX(0); }
 }
 
 @keyframes critPulse {
