@@ -478,7 +478,16 @@
   class MarsRoverGame {
     constructor() {
       this.canvas = document.getElementById('gameCanvas');
-      this.ctx = this.canvas.getContext('2d');
+      this.engine = new window.MarsRenderers.CanvasRenderEngine(this.canvas, {
+        maxDt: MAX_DT,
+        baseWidth: 1200,
+        baseHeight: 675,
+      });
+      this.ctx = this.engine.ctx;
+      this.terrainRenderer = new window.MarsRenderers.TerrainRenderer();
+      this.roverRenderer = new window.MarsRenderers.RoverRenderer();
+      this.obstacleRenderer = new window.MarsRenderers.ObstacleRenderer();
+      this.collectibleRenderer = new window.MarsRenderers.CollectibleRenderer();
       this.save = loadSave();
       this.sound = new SoundEngine(this.save.muted, this.save.volume);
 
@@ -551,6 +560,7 @@
         setStormsToggle: document.getElementById('set-storms-toggle'),
         setScanlinesToggle: document.getElementById('set-scanlines-toggle'),
         btnResetRecords: document.getElementById('btn-reset-records'),
+        fpsVal: document.getElementById('fps-val'),
       };
 
       this.currentMenuView = 'home';
@@ -626,13 +636,20 @@
 
       this.initBackgroundDecor();
       this.bindEvents();
-      this.resize();
+      this.engine.onResize = (eng) => {
+        this.width = eng.viewWidth;
+        this.height = eng.viewHeight;
+      };
+      this.width = this.engine.viewWidth;
+      this.height = this.engine.viewHeight;
       this.updateBestUI();
       this.updateMuteIcon();
       this.resetWorld(false);
 
-      this.lastFrame = performance.now();
-      requestAnimationFrame((t) => this.loop(t));
+      this.engine.start(
+        (dt) => this.updateFrame(dt),
+        (ctx, eng) => this.render(ctx, eng)
+      );
     }
 
     createRover(startX) {
@@ -957,12 +974,9 @@
     }
 
     resize() {
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
-      this.canvas.width = Math.floor(this.width * this.dpr);
-      this.canvas.height = Math.floor(this.height * this.dpr);
-      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+      this.engine.resize();
+      this.width = this.engine.viewWidth;
+      this.height = this.engine.viewHeight;
     }
 
     updateBestUI() {
@@ -1056,7 +1070,7 @@
       } else if (this.state === 'paused') {
         this.state = 'playing';
         this.ui.screenPause.classList.add('hidden');
-        this.lastFrame = performance.now();
+        this.engine.resetClock();
       }
     }
 
@@ -1162,7 +1176,7 @@
       this.keys.boost = false;
       this.showBanner('JEZERO CRATER — DEPLOYMENT COMPLETE', 'info', 2.6);
       this.logComm('ARES-7 deployed in Jezero Crater.', 'ok');
-      this.lastFrame = performance.now();
+      this.engine.resetClock();
     }
 
     returnToTitle() {
@@ -1213,7 +1227,7 @@
       this.ui.screenSector.classList.add('hidden');
       this.showBanner(`${cfg.tag} — ${cfg.name}`, 'info', 3.0);
       this.logComm(`Entering ${cfg.name}.`, 'info');
-      this.lastFrame = performance.now();
+      this.engine.resetClock();
     }
 
     rebuildRelayMarkers() {
@@ -1586,19 +1600,12 @@
     }
 
     // -------------------------- Update Loop --------------------------
-    loop(now) {
-      const rawDt = (now - this.lastFrame) / 1000;
-      this.lastFrame = now;
-      const dt = clamp(rawDt, 0.001, MAX_DT);
-
+    updateFrame(dt) {
       if (this.state === 'title') {
         this.updateAttract(dt);
       } else if (this.state === 'playing') {
         this.updatePlaying(dt);
       }
-
-      this.render();
-      requestAnimationFrame((t) => this.loop(t));
     }
 
     updateAttract(dt) {
@@ -2207,6 +2214,9 @@
 
       this.ui.scoreVal.textContent = Math.floor(this.score).toLocaleString();
       this.ui.dataVal.textContent = String(this.dataCount);
+      if (this.ui.fpsVal) {
+        this.ui.fpsVal.textContent = `${this.engine.fps} FPS`;
+      }
 
       if (this.combo > 1) {
         this.ui.comboBadge.textContent = `x${this.combo}`;
@@ -2317,75 +2327,53 @@
       }
     }
 
-    // -------------------------- Rendering --------------------------
-    render() {
-      const ctx = this.ctx;
-      const w = this.width;
-      const h = this.height;
+    // -------------------------- Rendering Pipeline --------------------------
+    render(ctx, engine) {
       const cfg = this.terrain.getSectorConfigForX(Math.max(0, this.rover.x));
 
-      // 1. Martian Sky Gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, cfg.skyTop);
-      skyGrad.addColorStop(0.5, cfg.skyMid);
-      skyGrad.addColorStop(1, cfg.skyHorizon);
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, w, h);
+      // 1. Sky, Celestials, Parallax Mountains & Atmospheric Haze (screen space)
+      this.terrainRenderer.drawBackdrop(ctx, engine, {
+        cfg,
+        stars: this.stars,
+        time: this.time,
+        stormStrength: this.stormStrength,
+        camera: this.camera,
+      });
 
-      // 2. Stars, Earth dot, Phobos & Deimos
-      this.drawCelestials(ctx, w, h);
+      // 2. Scaled World Space with exact frustum bounds for culling
+      const bounds = engine.beginWorld(ctx, this.camera, this.shake);
 
-      // 3. Multi-layer Parallax Mountains
-      this.drawParallaxMountains(ctx, w, h, 0.08, h * 0.61, 88, 0.0021, cfg.farMountain, 1.3);
-      this.drawParallaxMountains(ctx, w, h, 0.18, h * 0.68, 66, 0.0034, cfg.midMountain, 3.8);
-      this.drawParallaxMountains(ctx, w, h, 0.32, h * 0.74, 48, 0.0049, cfg.nearMountain, 7.1);
+      this.terrainRenderer.drawSunZones(ctx, bounds, this.sunZones, this.terrain);
+      this.terrainRenderer.drawRelays(ctx, bounds, this.relays);
+      this.terrainRenderer.drawSurface(ctx, bounds, cfg, this.terrain, this.bgPebbles);
 
-      // Horizon atmospheric haze
-      const haze = ctx.createLinearGradient(0, h * 0.45, 0, h);
-      haze.addColorStop(0, 'rgba(0,0,0,0)');
-      haze.addColorStop(1, cfg.hazeColor);
-      ctx.fillStyle = haze;
-      ctx.fillRect(0, h * 0.45, w, h * 0.55);
+      this.obstacleRenderer.drawHazards(
+        ctx,
+        bounds,
+        this.obstacles,
+        this.dustDevils,
+        this.geysers,
+        this.terrain,
+        this.time
+      );
 
-      // Apply camera transform + shake
-      ctx.save();
-      const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake * 1.4 : 0;
-      const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake * 1.4 : 0;
-      ctx.translate(-this.camera.x + sx, -this.camera.y + sy);
+      this.collectibleRenderer.drawCollectibles(ctx, bounds, this.collectibles, this.time);
+      this.collectibleRenderer.drawScanWaves(ctx, this.scanWaves);
 
-      // 4. Sunlight Recharge Shafts (behind rover)
-      this.drawSunZones(ctx);
+      this.roverRenderer.draw(ctx, this.rover, this.time, this.stormStrength);
 
-      // 5. Comm Relays & Sector Gate Beacons
-      this.drawRelays(ctx);
-
-      // 6. Terrain Polygon with Rock Strata
-      this.drawTerrain(ctx, cfg);
-
-      // 7. Geysers, Boulders, Dust Devils
-      this.drawHazards(ctx);
-
-      // 8. Collectibles & Buried Relics
-      this.drawCollectibles(ctx);
-
-      // 9. Scanner Pulse Waves
-      this.drawScanWaves(ctx);
-
-      // 10. Mars Rover (6-wheel rocker-bogie)
-      this.drawRover(ctx);
-
-      // 11. Micrometeorites, Particles & Floating Texts
-      this.drawMeteors(ctx);
+      this.obstacleRenderer.drawMeteors(ctx, bounds, this.meteors);
       this.drawParticles(ctx);
       this.drawFloatingTexts(ctx);
 
-      ctx.restore();
+      engine.endWorld(ctx);
 
-      // 12. Foreground Wind & Dust Storm Overlay
-      this.drawDustAndStormOverlay(ctx, w, h);
+      // 3. Screen-Space Wind, Dust Storm & Damage Vignette
+      this.drawDustAndStormOverlay(ctx, engine.width, engine.height);
 
-      // 13. Damage Vignette Flash
       if (this.hitFlash > 0) {
+        const w = engine.width;
+        const h = engine.height;
         const vig = ctx.createRadialGradient(w / 2, h / 2, Math.min(w, h) * 0.25, w / 2, h / 2, Math.max(w, h) * 0.72);
         vig.addColorStop(0, 'rgba(255,60,40,0)');
         vig.addColorStop(1, `rgba(255,65,45,${this.hitFlash * 0.65})`);
@@ -2393,550 +2381,6 @@
         ctx.fillRect(0, 0, w, h);
       }
     }
-
-    drawCelestials(ctx, w, h) {
-      // Twinkling stars
-      for (const s of this.stars) {
-        const tw = 0.65 + 0.35 * Math.sin(this.time * 2.1 + s.twinkle);
-        ctx.globalAlpha = s.alpha * tw * (1 - this.stormStrength * 0.65);
-        ctx.fillStyle = '#fff6eb';
-        ctx.beginPath();
-        ctx.arc(s.x * w, s.y * h, s.r, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // Distant pale blue Earth dot
-      const earthX = w * 0.74;
-      const earthY = h * 0.16;
-      ctx.fillStyle = 'rgba(135, 220, 255, 0.32)';
-      ctx.beginPath();
-      ctx.arc(earthX, earthY, 8, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#9fe6ff';
-      ctx.beginPath();
-      ctx.arc(earthX, earthY, 2.5, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Sun haze glow near horizon
-      const sunX = w * 0.8;
-      const sunY = h * 0.38;
-      const sunGrad = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 170);
-      sunGrad.addColorStop(0, 'rgba(255, 240, 210, 0.92)');
-      sunGrad.addColorStop(0.18, 'rgba(255, 198, 130, 0.52)');
-      sunGrad.addColorStop(1, 'rgba(255, 140, 80, 0)');
-      ctx.fillStyle = sunGrad;
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, 170, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Phobos moon
-      const px = w * 0.22;
-      const py = h * 0.21;
-      ctx.save();
-      ctx.globalAlpha = 0.82 * (1 - this.stormStrength * 0.5);
-      ctx.fillStyle = '#d9bfa8';
-      ctx.beginPath();
-      ctx.ellipse(px, py, 24, 20, -0.35, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#a3806a';
-      ctx.beginPath();
-      ctx.arc(px - 6, py - 3, 5.5, 0, Math.PI * 2);
-      ctx.arc(px + 9, py + 5, 3.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
-
-    drawParallaxMountains(ctx, w, h, parallax, baseY, amp, freq, color, phase) {
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(0, h);
-      const step = 28;
-      for (let sx = 0; sx <= w + step; sx += step) {
-        const wx = sx + this.camera.x * parallax;
-        const m1 = Math.sin(wx * freq + phase) * amp;
-        const m2 = Math.cos(wx * freq * 2.25 + phase * 1.6) * amp * 0.42;
-        // Slight flat-top mesa clamping
-        const raw = m1 + m2;
-        const mesa = clamp(raw, -amp * 0.72, amp * 0.85);
-        ctx.lineTo(sx, baseY - mesa);
-      }
-      ctx.lineTo(w, h);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    drawSunZones(ctx) {
-      const topY = this.camera.y - 40;
-      for (const s of this.sunZones) {
-        if (s.x + s.w < this.camera.x - 100 || s.x > this.camera.x + this.width + 100) continue;
-        const grad = ctx.createLinearGradient(s.x, topY, s.x + s.w * 0.5, this.terrain.getHeight(s.x + s.w * 0.5));
-        grad.addColorStop(0, 'rgba(255, 224, 130, 0)');
-        grad.addColorStop(0.55, 'rgba(255, 220, 120, 0.16)');
-        grad.addColorStop(1, 'rgba(255, 232, 150, 0.04)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(s.x + 120, topY);
-        ctx.lineTo(s.x + s.w + 120, topY);
-        ctx.lineTo(s.x + s.w, this.terrain.getHeight(s.x + s.w) + 60);
-        ctx.lineTo(s.x, this.terrain.getHeight(s.x) + 60);
-        ctx.closePath();
-        ctx.fill();
-      }
-    }
-
-    drawTerrain(ctx, cfg) {
-      const startX = Math.floor((this.camera.x - 60) / 18) * 18;
-      const endX = this.camera.x + this.width + 80;
-      const bottomY = this.camera.y + this.height + 160;
-
-      // Base soil gradient
-      const grad = ctx.createLinearGradient(0, this.camera.y + this.height * 0.42, 0, bottomY);
-      grad.addColorStop(0, cfg.terrainTop);
-      grad.addColorStop(0.32, cfg.terrainMid);
-      grad.addColorStop(1, cfg.terrainDeep);
-
-      ctx.beginPath();
-      ctx.moveTo(startX, bottomY);
-      for (let x = startX; x <= endX; x += 18) {
-        ctx.lineTo(x, this.terrain.getHeight(x));
-      }
-      ctx.lineTo(endX, bottomY);
-      ctx.closePath();
-      ctx.fillStyle = grad;
-      ctx.fill();
-
-      // Sunlit top crust rim
-      ctx.beginPath();
-      for (let x = startX; x <= endX; x += 18) {
-        const y = this.terrain.getHeight(x);
-        if (x === startX) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.lineWidth = 6;
-      ctx.strokeStyle = 'rgba(255, 196, 138, 0.42)';
-      ctx.stroke();
-
-      // Subsurface strata pebbles
-      ctx.fillStyle = cfg.strata;
-      for (const p of this.bgPebbles) {
-        if (p.x < startX - 40 || p.x > endX + 40) continue;
-        const gy = this.terrain.getHeight(p.x);
-        ctx.beginPath();
-        ctx.ellipse(p.x, gy + p.depth, p.w, p.h, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-    }
-
-    drawRelays(ctx) {
-      for (const rel of this.relays) {
-        if (rel.x < this.camera.x - 160 || rel.x > this.camera.x + this.width + 160) continue;
-        const y = rel.y;
-        const color = rel.activated ? '#5ce6a0' : rel.isSectorGate ? '#ffd166' : '#7ef9ff';
-
-        // Vertical uplink beam for sector gates
-        if (rel.isSectorGate) {
-          const beam = ctx.createLinearGradient(rel.x, y - 560, rel.x, y);
-          beam.addColorStop(0, 'rgba(255, 209, 102, 0)');
-          beam.addColorStop(1, 'rgba(255, 209, 102, 0.34)');
-          ctx.fillStyle = beam;
-          ctx.fillRect(rel.x - 28, y - 560, 56, 560);
-        }
-
-        // Base pad
-        ctx.fillStyle = '#2d3340';
-        ctx.fillRect(rel.x - 26, y - 8, 52, 10);
-        // Mast
-        ctx.fillStyle = '#cfd8e3';
-        ctx.fillRect(rel.x - 4, y - 92, 8, 86);
-        // Crossbar & solar wings
-        ctx.fillStyle = '#1f4e78';
-        ctx.fillRect(rel.x - 32, y - 62, 24, 9);
-        ctx.fillRect(rel.x + 8, y - 62, 24, 9);
-        ctx.strokeStyle = '#7ef9ff';
-        ctx.lineWidth = 1;
-        ctx.strokeRect(rel.x - 32, y - 62, 24, 9);
-        ctx.strokeRect(rel.x + 8, y - 62, 24, 9);
-
-        // Beacon dome
-        const glowR = 11 + Math.sin(rel.pulse) * 4;
-        ctx.fillStyle = color;
-        ctx.globalAlpha = 0.28;
-        ctx.beginPath();
-        ctx.arc(rel.x, y - 96, glowR + 8, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.globalAlpha = 1;
-        ctx.beginPath();
-        ctx.arc(rel.x, y - 96, 6.5, 0, Math.PI * 2);
-        ctx.fill();
-
-        // Distance label
-        ctx.fillStyle = '#f9efe7';
-        ctx.font = 'bold 10px Segoe UI, sans-serif';
-        ctx.textAlign = 'center';
-        ctx.fillText(rel.isSectorGate ? 'UPLINK GATE' : `${rel.meter}m`, rel.x, y - 114);
-      }
-    }
-
-    drawHazards(ctx) {
-      // Boulders
-      for (const o of this.obstacles) {
-        if (o.x < this.camera.x - 80 || o.x > this.camera.x + this.width + 80) continue;
-        ctx.save();
-        ctx.translate(o.x, o.y);
-        ctx.fillStyle = o.hit ? '#542a22' : '#5e291f';
-        ctx.beginPath();
-        ctx.moveTo(-o.r, 4);
-        ctx.lineTo(-o.r * 0.78, -o.r * 0.65);
-        ctx.lineTo(-o.r * 0.15, -o.r * 1.05);
-        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
-        ctx.lineTo(o.r, 4);
-        ctx.closePath();
-        ctx.fill();
-
-        // Highlight facet
-        ctx.fillStyle = 'rgba(255, 168, 118, 0.22)';
-        ctx.beginPath();
-        ctx.moveTo(-o.r * 0.15, -o.r * 1.05);
-        ctx.lineTo(o.r * 0.62, -o.r * 0.78);
-        ctx.lineTo(o.r * 0.12, -o.r * 0.15);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
-      }
-
-      // Dust Devils
-      for (const d of this.dustDevils) {
-        if (d.x < this.camera.x - 100 || d.x > this.camera.x + this.width + 100) continue;
-        const gy = this.terrain.getHeight(d.x);
-        ctx.save();
-        for (let i = 0; i < 8; i++) {
-          const frac = i / 7;
-          const ry = gy - frac * d.h;
-          const rw = lerp(d.w * 0.45, d.w * 1.35, frac);
-          const sway = Math.sin(this.time * 7 + i * 0.9) * (6 + frac * 14);
-          ctx.fillStyle = `rgba(222, 128, 82, ${0.26 - frac * 0.15})`;
-          ctx.beginPath();
-          ctx.ellipse(d.x + sway, ry, rw, 12 + frac * 8, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      // Thermal Geysers
-      for (const g of this.geysers) {
-        if (g.x < this.camera.x - 80 || g.x > this.camera.x + this.width + 80) continue;
-        const warning = g.timer > g.cycle - 1.9 && g.timer <= g.cycle - 1.1;
-        const erupting = g.timer > g.cycle - 1.1;
-        ctx.fillStyle = erupting ? '#ff7c3a' : warning ? '#ffae42' : '#4a1b18';
-        ctx.beginPath();
-        ctx.ellipse(g.x, g.y + 1, 22, 7, 0, 0, Math.PI * 2);
-        ctx.fill();
-        if (warning) {
-          ctx.fillStyle = `rgba(255, 190, 80, ${0.35 + Math.sin(this.time * 24) * 0.25})`;
-          ctx.beginPath();
-          ctx.ellipse(g.x, g.y - 4, 18, 20, 0, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    drawCollectibles(ctx) {
-      for (const c of this.collectibles) {
-        if (c.collected || c.x < this.camera.x - 60 || c.x > this.camera.x + this.width + 60) continue;
-        const by = c.y + Math.sin(c.bob) * (c.kind === 'relic' && !c.revealed ? 0 : 6);
-
-        ctx.save();
-        ctx.translate(c.x, by);
-
-        if (c.kind === 'crystal') {
-          const color = c.tier === 3 ? '#d896ff' : c.tier === 2 ? '#ffd166' : '#7ef9ff';
-          ctx.fillStyle = color;
-          ctx.globalAlpha = 0.22;
-          ctx.beginPath();
-          ctx.arc(0, 0, 18, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.globalAlpha = 1;
-          ctx.beginPath();
-          ctx.moveTo(0, -13);
-          ctx.lineTo(9, -3);
-          ctx.lineTo(5, 12);
-          ctx.lineTo(-5, 12);
-          ctx.lineTo(-9, -3);
-          ctx.closePath();
-          ctx.fill();
-          ctx.fillStyle = 'rgba(255,255,255,0.65)';
-          ctx.beginPath();
-          ctx.moveTo(0, -12);
-          ctx.lineTo(3, -2);
-          ctx.lineTo(0, 10);
-          ctx.lineTo(-3, -2);
-          ctx.closePath();
-          ctx.fill();
-        } else if (c.kind === 'battery') {
-          ctx.fillStyle = 'rgba(255, 209, 102, 0.24)';
-          ctx.beginPath();
-          ctx.arc(0, 0, 22, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#2c2214';
-          ctx.strokeStyle = '#ffd166';
-          ctx.lineWidth = 2;
-          ctx.fillRect(-11, -8, 22, 16);
-          ctx.strokeRect(-11, -8, 22, 16);
-          ctx.fillStyle = '#ffd166';
-          ctx.fillRect(11, -4, 3.5, 8);
-          // Lightning bolt
-          ctx.fillStyle = '#fff3b0';
-          ctx.beginPath();
-          ctx.moveTo(1, -5);
-          ctx.lineTo(-4, 1);
-          ctx.lineTo(0, 1);
-          ctx.lineTo(-1, 5.5);
-          ctx.lineTo(4, -1);
-          ctx.lineTo(0, -1);
-          ctx.closePath();
-          ctx.fill();
-        } else if (c.kind === 'repair') {
-          ctx.fillStyle = 'rgba(92, 230, 160, 0.22)';
-          ctx.beginPath();
-          ctx.arc(0, 0, 22, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#182b24';
-          ctx.strokeStyle = '#5ce6a0';
-          ctx.lineWidth = 2;
-          ctx.fillRect(-11, -10, 22, 20);
-          ctx.strokeRect(-11, -10, 22, 20);
-          ctx.fillStyle = '#7affc2';
-          ctx.fillRect(-2.5, -6.5, 5, 13);
-          ctx.fillRect(-6.5, -2.5, 13, 5);
-        } else if (c.kind === 'relic') {
-          if (!c.revealed) {
-            // Subtle shimmering buried mound hint
-            ctx.fillStyle = '#9e4729';
-            ctx.beginPath();
-            ctx.ellipse(0, 8, 16, 7, 0, Math.PI, Math.PI * 2);
-            ctx.fill();
-            const pulse = 0.4 + 0.4 * Math.sin(this.time * 4.5 + c.bob);
-            ctx.fillStyle = `rgba(126, 249, 255, ${pulse})`;
-            ctx.beginPath();
-            ctx.arc(0, 3, 3.5, 0, Math.PI * 2);
-            ctx.fill();
-          } else {
-            ctx.fillStyle = 'rgba(126, 249, 255, 0.28)';
-            ctx.beginPath();
-            ctx.arc(0, 0, 28, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.rotate(this.time * 1.4);
-            ctx.strokeStyle = '#c8fcff';
-            ctx.lineWidth = 2;
-            ctx.strokeRect(-10, -10, 20, 20);
-            ctx.fillStyle = '#7ef9ff';
-            ctx.rotate(Math.PI / 4);
-            ctx.fillRect(-7, -7, 14, 14);
-          }
-        }
-        ctx.restore();
-      }
-    }
-
-    drawScanWaves(ctx) {
-      for (const w of this.scanWaves) {
-        ctx.save();
-        ctx.strokeStyle = `rgba(126, 249, 255, ${w.alpha * 0.85})`;
-        ctx.lineWidth = 3.5;
-        ctx.beginPath();
-        ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(200, 252, 255, ${w.alpha * 0.35})`;
-        ctx.lineWidth = 1.5;
-        ctx.beginPath();
-        ctx.arc(w.x, w.y, w.r * 0.88, 0, Math.PI * 2);
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    drawRover(ctx) {
-      const r = this.rover;
-      ctx.save();
-      ctx.translate(r.x, r.y);
-      ctx.rotate(r.angle);
-
-      // Blink briefly during damage invulnerability
-      if (r.invuln > 0 && Math.floor(this.time * 18) % 2 === 0) {
-        ctx.globalAlpha = 0.58;
-      }
-
-      // Soft ground shadow
-      if (r.grounded) {
-        ctx.fillStyle = 'rgba(20, 6, 6, 0.38)';
-        ctx.beginPath();
-        ctx.ellipse(0, 25, 42, 7, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-
-      // Thruster flame cone
-      if (r.thrusterPower > 0.08) {
-        const fLen = 22 + r.thrusterPower * 24 + Math.random() * 10;
-        const grad = ctx.createLinearGradient(0, 12, 0, 12 + fLen);
-        grad.addColorStop(0, '#ffffff');
-        grad.addColorStop(0.35, '#7ef9ff');
-        grad.addColorStop(1, 'rgba(255, 130, 60, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.moveTo(-10, 11);
-        ctx.lineTo(10, 11);
-        ctx.lineTo(0, 12 + fLen);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Suspension rocker-bogie struts
-      const wheelX = [-32, 0, 32];
-      const wheelY = wheelX.map((_, i) => 14 + r.wheelBounce[i]);
-      ctx.strokeStyle = '#b4c5d6';
-      ctx.lineWidth = 3.5;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-22, 6);
-      ctx.lineTo(wheelX[0], wheelY[0]);
-      ctx.moveTo(0, 6);
-      ctx.lineTo(wheelX[1], wheelY[1]);
-      ctx.moveTo(22, 6);
-      ctx.lineTo(wheelX[2], wheelY[2]);
-      ctx.stroke();
-
-      // Linkage bar
-      ctx.strokeStyle = '#75889c';
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(wheelX[0], wheelY[0]);
-      ctx.lineTo(wheelX[1] - 4, wheelY[1] - 4);
-      ctx.lineTo(wheelX[2], wheelY[2]);
-      ctx.stroke();
-
-      // High-gain antenna
-      ctx.strokeStyle = '#dce6f2';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(-24, -8);
-      ctx.lineTo(-29, -24);
-      ctx.stroke();
-      ctx.fillStyle = Math.sin(this.time * 6) > 0 ? '#7ef9ff' : '#256c78';
-      ctx.beginPath();
-      ctx.arc(-29, -24, 2.8, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Camera Mast
-      ctx.save();
-      ctx.translate(16, -8);
-      ctx.fillStyle = '#e6edf5';
-      ctx.fillRect(-3.5, -24, 7, 24);
-      ctx.translate(0, -24);
-      ctx.rotate(r.mastAngle);
-      ctx.fillStyle = '#f2f7fc';
-      ctx.fillRect(-8, -6, 20, 11);
-      // Glowing cyan ChemCam lens
-      ctx.fillStyle = '#2bd9ff';
-      ctx.beginPath();
-      ctx.arc(8.5, -0.5, 3.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(9.5, -1.6, 1.1, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-
-      // Main chassis deck
-      ctx.fillStyle = '#e4ecf5';
-      ctx.beginPath();
-      ctx.roundRect(-30, -9, 58, 17, 5);
-      ctx.fill();
-
-      // Solar wing top panel
-      ctx.fillStyle = r.inSunlight ? '#2a6f9c' : '#1b3552';
-      ctx.fillRect(-26, -12, 34, 4.5);
-      ctx.strokeStyle = r.inSunlight ? '#ffe28a' : '#5ce1e6';
-      ctx.lineWidth = 1;
-      ctx.strokeRect(-26, -12, 34, 4.5);
-
-      // Orange NASA-inspired accent stripe
-      ctx.fillStyle = '#f27c42';
-      ctx.fillRect(-26, -3, 50, 4.5);
-
-      // Telemetry lights on side hull
-      ctx.fillStyle = r.battery < 22 ? '#ff6b6b' : '#ffd166';
-      ctx.fillRect(-18, 3, 11, 2.5);
-      ctx.fillStyle = '#5ce1e6';
-      ctx.fillRect(0, 3, 16, 2.5);
-
-      // Headlight beam cone
-      const beam = ctx.createLinearGradient(28, -2, 130, 16);
-      beam.addColorStop(0, 'rgba(200, 248, 255, 0.32)');
-      beam.addColorStop(1, 'rgba(200, 248, 255, 0)');
-      ctx.fillStyle = beam;
-      ctx.beginPath();
-      ctx.moveTo(27, -4);
-      ctx.lineTo(135, -18);
-      ctx.lineTo(135, 30);
-      ctx.lineTo(27, 4);
-      ctx.closePath();
-      ctx.fill();
-
-      // 3 visible grooved rover wheels (representing 6-wheel drive)
-      for (let i = 0; i < 3; i++) {
-        ctx.save();
-        ctx.translate(wheelX[i], wheelY[i]);
-        ctx.rotate(r.wheelRot);
-        ctx.fillStyle = '#1f252e';
-        ctx.strokeStyle = '#d6e0ec';
-        ctx.lineWidth = 2.6;
-        ctx.beginPath();
-        ctx.arc(0, 0, 11, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.stroke();
-        // Spokes
-        ctx.strokeStyle = '#7c8fa6';
-        ctx.lineWidth = 1.6;
-        for (let k = 0; k < 4; k++) {
-          const a = (k * Math.PI) / 2;
-          ctx.beginPath();
-          ctx.moveTo(Math.cos(a) * 3, Math.sin(a) * 3);
-          ctx.lineTo(Math.cos(a) * 9.5, Math.sin(a) * 9.5);
-          ctx.stroke();
-        }
-        // Hubcap
-        ctx.fillStyle = '#f27c42';
-        ctx.beginPath();
-        ctx.arc(0, 0, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-
-      ctx.restore();
-    }
-
-    drawMeteors(ctx) {
-      for (const m of this.meteors) {
-        ctx.save();
-        ctx.translate(m.x, m.y);
-        const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, m.r * 1.9);
-        grad.addColorStop(0, '#fff2c2');
-        grad.addColorStop(0.5, '#ff8533');
-        grad.addColorStop(1, 'rgba(255, 80, 30, 0)');
-        ctx.fillStyle = grad;
-        ctx.beginPath();
-        ctx.arc(0, 0, m.r * 1.9, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#4a2016';
-        ctx.beginPath();
-        ctx.arc(0, 0, m.r, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
     drawParticles(ctx) {
       for (const p of this.particles) {
         const a = clamp(p.life / p.maxLife, 0, 1);

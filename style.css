@@ -198,6 +198,15 @@ html, body {
   letter-spacing: 0.08em;
 }
 
+.brand-fps {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--cyan);
+  letter-spacing: 0.06em;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 138, 72, 0.25);
+}
+
 .gauges-row {
   display: flex;
   gap: 7px;
