@@ -853,6 +853,13 @@ html, body {
   border: 1px solid rgba(255, 138, 72, 0.14);
 }
 
+.tele-cell.tele-wide {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
 .tele-cell span {
   display: block;
   font-size: 8px;

@@ -16,6 +16,13 @@
   const MAX_DT = 0.05;
   const STORAGE_KEY = 'ares7_mars_rover_save_v1';
 
+  const SURFACE_PROPS = {
+    sand: { label: 'SOFT SAND', traction: 0.74, speedMult: 0.88, dragMult: 1.45, color: '#e69a5a', spark: false },
+    rock: { label: 'BEDROCK', traction: 1.18, speedMult: 1.12, dragMult: 0.65, color: '#9aa8b8', spark: true },
+    crater: { label: 'CRATER SILT', traction: 0.64, speedMult: 0.80, dragMult: 1.65, color: '#8f4428', spark: false },
+    steep: { label: 'STEEP SLOPE', traction: 0.78, speedMult: 0.92, dragMult: 1.10, color: '#ff8c42', spark: true },
+  };
+
   const SECTORS = [
     {
       index: 0,
@@ -476,6 +483,25 @@
       const slope = this.getSlope(x);
       return { x: Math.sin(slope), y: -Math.cos(slope) };
     }
+
+    isCraterAt(x) {
+      if (x < 700) return false;
+      const craterPeriod = 1480;
+      const cell = Math.floor(x / craterPeriod);
+      const craterSeed = hash1(cell + this.seed * 13.3);
+      if (craterSeed <= 0.42) return false;
+      const local = x - cell * craterPeriod - (340 + craterSeed * 680);
+      const radius = 120 + craterSeed * 115;
+      return Math.abs(local / radius) < 0.95;
+    }
+
+    getSurfaceType(x) {
+      const slope = Math.abs(this.getSlope(x));
+      if (slope >= 0.34) return 'steep';
+      if (this.isCraterAt(x)) return 'crater';
+      const patch = Math.sin(x * 0.0045 + this.seed * 1.7) + Math.cos(x * 0.011);
+      return patch > 0.35 ? 'rock' : 'sand';
+    }
   }
 
   // ---------------------------- Main Game ----------------------------
@@ -552,6 +578,7 @@
         teleAlt: document.getElementById('tele-alt'),
         teleWind: document.getElementById('tele-wind'),
         teleScan: document.getElementById('tele-scan'),
+        teleSurface: document.getElementById('tele-surface'),
         radarBlip: document.getElementById('radar-blip'),
         commsLog: document.getElementById('comms-log'),
         goStatusChip: document.getElementById('go-status-chip'),
@@ -1719,14 +1746,17 @@
       // Rover input & physics
       const throttle = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0);
       const slope = this.terrain.getSlope(r.x);
+      const surfaceType = this.terrain.getSurfaceType(r.x);
+      const surf = SURFACE_PROPS[surfaceType] || SURFACE_PROPS.sand;
+      r.surfaceType = surfaceType;
       const canDrive = r.battery > 0.1;
-      const speedMult = (this.save.roverSpeed || 100) / 100;
+      const speedMult = ((this.save.roverSpeed || 100) / 100) * surf.speedMult;
 
       if (r.grounded) {
-        // Traction & normal force on Martian regolith (reduced on steep slopes & storms)
+        // Traction & normal force on Martian regolith (scaled by surface type, slope & storms)
         const normalFactor = Math.max(0.28, Math.cos(slope));
         const stormGrip = 1 - this.stormStrength * 0.18;
-        const traction = normalFactor * stormGrip;
+        const traction = normalFactor * stormGrip * surf.traction;
 
         const maxSpeed = 490 * speedMult;
         const maxReverse = -240 * speedMult;
@@ -1747,14 +1777,14 @@
           r.vx += throttle * accel * dt;
           r.battery = Math.max(0, r.battery - 1.75 * dt);
         } else {
-          // Rolling resistance + aerodynamic drag (preserves momentum)
-          const rollingFriction = 38 * traction * dt;
+          // Rolling resistance + aerodynamic drag (scaled by surface type)
+          const rollingFriction = 38 * surf.dragMult * dt;
           if (Math.abs(r.vx) <= rollingFriction) {
             r.vx = 0;
           } else {
             r.vx -= Math.sign(r.vx) * rollingFriction;
           }
-          r.vx *= Math.pow(0.72, dt);
+          r.vx *= Math.pow(0.72, dt * surf.dragMult);
           r.battery = Math.max(0, r.battery - 0.35 * dt);
         }
         // Slope resistance & downhill gravity component along terrain
@@ -1923,9 +1953,27 @@
           r.angVel = 0;
         }
 
-        // Tire dust trail
-        if (Math.abs(r.vx) > 95 && Math.random() < 0.55) {
-          this.spawnDustPuff(r.x - Math.sign(r.vx) * 28, groundY - 2, 1, 'rgba(218, 124, 72, 0.72)', 0.75);
+        // Surface-specific tire dust & rock/steep sparks
+        if (Math.abs(r.vx) > 85 && Math.random() < (surfaceType === 'sand' || surfaceType === 'crater' ? 0.72 : 0.42)) {
+          const dustCol = surfaceType === 'crater'
+            ? 'rgba(138, 66, 38, 0.78)'
+            : surfaceType === 'rock'
+              ? 'rgba(165, 175, 188, 0.55)'
+              : 'rgba(232, 148, 86, 0.75)';
+          this.spawnDustPuff(r.x - Math.sign(r.vx) * 28, groundY - 2, 1, dustCol, surfaceType === 'crater' ? 1.05 : 0.75);
+        }
+        if (surf.spark && (this.keys.brake || Math.abs(throttle) > 0) && Math.abs(r.vx) > 140 && Math.random() < 0.25) {
+          this.particles.push({
+            x: r.x - Math.sign(r.vx) * 24,
+            y: groundY - 3,
+            vx: -Math.sign(r.vx) * randRange(40, 110),
+            vy: randRange(-90, -30),
+            r: randRange(1.5, 2.8),
+            color: surfaceType === 'steep' ? '#ff9d42' : '#ffe399',
+            life: 0.22,
+            maxLife: 0.22,
+            gravity: 340,
+          });
         }
       } else {
         r.grounded = false;
@@ -2389,6 +2437,11 @@
         this.ui.teleWind.textContent = this.stormStrength > 0.6 ? 'HIGH' : this.stormStrength > 0.2 ? 'MOD' : 'LOW';
         this.ui.teleScan.textContent = this.scanCooldown > 0 ? `${this.scanCooldown.toFixed(1)}s` : 'READY';
         this.ui.teleScan.style.color = this.scanCooldown > 0 ? '#ffae42' : '#4de8f4';
+        if (this.ui.teleSurface) {
+          const sInfo = SURFACE_PROPS[r.surfaceType || 'sand'];
+          this.ui.teleSurface.textContent = r.grounded ? sInfo.label : 'AIRBORNE';
+          this.ui.teleSurface.style.color = r.grounded ? sInfo.color : '#4de8f4';
+        }
 
         // Mini radar blip for nearest uncollected relic within 900px
         let nearest = null;
